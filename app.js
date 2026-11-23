@@ -312,6 +312,8 @@ function resume(tab, o) {
 
 function mouvementTexte(m) {
   if (!m) return null;
+  // Annulé par le bouton ↶ de l'appli (0.13.4) : il reste dans l'historique, marqué « defait »
+  if (m.defait) return 'Annulé : ' + mouvementTexte({ ...m, defait: false });
   const qui = m.ouvrier ? ` (${m.ouvrier})` : '';
   const unite = m.unite ? ' ' + m.unite : '';
   const n = nombreJoli(num(m.n)), mm = nombreJoli(num(m.m));
