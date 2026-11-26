@@ -314,6 +314,8 @@ function mouvementTexte(m) {
   if (!m) return null;
   // Annulé par le bouton ↶ de l'appli (0.13.4) : il reste dans l'historique, marqué « defait »
   if (m.defait) return 'Annulé : ' + mouvementTexte({ ...m, defait: false });
+  // Un départ modifié après coup dans l'appli (0.13.5) : la différence, en départ ou en retour
+  if (m.correction) return mouvementTexte({ ...m, correction: false }) + ' (départ modifié)';
   const qui = m.ouvrier ? ` (${m.ouvrier})` : '';
   const unite = m.unite ? ' ' + m.unite : '';
   const n = nombreJoli(num(m.n)), mm = nombreJoli(num(m.m));
