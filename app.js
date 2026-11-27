@@ -316,6 +316,12 @@ function mouvementTexte(m) {
   if (m.defait) return 'Annulé : ' + mouvementTexte({ ...m, defait: false });
   // Un départ modifié après coup dans l'appli (0.13.5) : la différence, en départ ou en retour
   if (m.correction) return mouvementTexte({ ...m, correction: false }) + ' (départ modifié)';
+  // Un retour séparé (27/11) : quelqu'un rapporte du matériel, sans lien avec un départ
+  if (m.rendu) {
+    const quiR = m.ouvrier ? ` (${m.ouvrier})` : '';
+    return 'Retour : ' + (Array.isArray(m.bobines) ? `${m.bobines.length} bobine(s) (${m.bobines.map(x => nombreJoli(Number(x))).join(' + ')} ml)`
+      : `+${nombreJoli(num(m.n))}${m.unite ? ' ' + m.unite : ''}`) + quiR;
+  }
   const qui = m.ouvrier ? ` (${m.ouvrier})` : '';
   const unite = m.unite ? ' ' + m.unite : '';
   const n = nombreJoli(num(m.n)), mm = nombreJoli(num(m.m));
@@ -2000,9 +2006,9 @@ function uniteLigne(t, o, u) { return t === 'bobines' ? 'bobine(s)' : t === 'des
 function pageKits(corps) {
   const sous = lireStockage('sd_sous_kits') === 'deploiement' ? 'deploiement' : 'vente';
   const nVente = tous('kits').filter(k => !k.pret).length;
-  const nDep = tous('deploiements').filter(d => d.statut === 'parti').length;
+  // (27/11 : plus de « dehors » : un départ n'attend plus de retour)
   const nPrev = tous('deploiements').filter(d => d.statut === 'prevu').length;
-  const infoDep = [nPrev ? `${nPrev} prévu${nPrev > 1 ? 's' : ''}` : null, nDep ? `${nDep} dehors` : null].filter(Boolean).join(' · ');
+  const infoDep = nPrev ? `${nPrev} prévu${nPrev > 1 ? 's' : ''}` : '';
   const choisir = k => { ecrireStockage('sd_sous_kits', k); principal('kits'); };
   corps.append(el('div', { class: 'puces sous-menu' },
     el('button', { class: sous === 'vente' ? 'actif' : '', onclick: () => choisir('vente') }, `Kits vente${nVente ? ` (${nVente})` : ''}`),
@@ -2044,10 +2050,16 @@ function carteKit(k) {
  *  - « usage au dépôt » : rien ne revient, on note combien et pourquoi ;
  *  - un article jamais compté : le départ est noté, mais le stock (inconnu) n'est pas touché ;
  *  - même règles que l'appli (Deploiements.kt).
+ * Sanji, 27/11 : « le kit de déploiement existe toujours, l'historique de ce que j'ai fourni à qui existe également, mais
+ * il n'y a pas de retour à proprement parler, juste telle personne m'a rendu telle quantité » : plus de « Retour » attaché
+ * à un départ ; un « ↩ Retour » à part (qui : facultatif, « dans le cas où je le sais »), ligne de la table au statut
+ * « rendu » ; les bobines d'un départ quittent le dépôt sans être suivies « chez qui » ; un historique filtrable par un ou
+ * plusieurs noms remplace « Partis », « Rentrés » et « Par employé ».
  */
 const DEPOT = 'Dépôt';
 function nomDep(d) {
-  const qui = d.interne ? 'Usage au dépôt' : ((d.employes || []).join(' + ') || '?');
+  const qui = d.statut === 'rendu' ? 'Retour' + ((d.employes || []).length ? ` par ${d.employes.join(' + ')}` : '')
+    : d.interne ? 'Usage au dépôt' : ((d.employes || []).join(' + ') || '?');
   return qui + (d.motif ? ` · ${d.motif}` : '');
 }
 function employesDuCarnet() { return [...new Set(tous('carnet').filter(c => c.type === 'employe').map(c => String(c.libelle || '').trim()).filter(Boolean))].sort(triFr); }
@@ -2073,21 +2085,62 @@ function pageDeploiements(corps) {
   const deps = tous('deploiements');
   // Sanji : « avec date pour les kits déploiement, modifiable, si le patron crée le kit » : un départ peut être PRÉVU
   const prevus = deps.filter(d => d.statut === 'prevu').sort((a, b) => (a.pour_le || '').localeCompare(b.pour_le || ''));
-  const partis = deps.filter(d => d.statut === 'parti').sort((a, b) => (a.depart_le || '').localeCompare(b.depart_le || ''));
-  const rentres = deps.filter(d => d.statut === 'rentre').sort((a, b) => (b.retour_le || b.depart_le || '').localeCompare(a.retour_le || a.depart_le || ''));
+  corps.append(el('button', { class: 'principal', style: 'margin:0 0 6px;width:100%', onclick: () => editeurDepart(null, {}) }, '+ Nouveau départ'));
   corps.append(el('div', { class: 'rangee', style: 'margin:0 0 6px' },
-    el('button', { class: 'principal etire', style: 'margin:0', onclick: () => editeurDepart(null, {}) }, '+ Nouveau départ'),
-    el('button', { class: 'second', onclick: () => editeurDepart(null, { interne: true }) }, '+ Usage au dépôt')));
+    el('button', { class: 'second etire', onclick: () => editeurRetour() }, '↩ Retour'),
+    el('button', { class: 'second etire', onclick: () => editeurDepart(null, { interne: true }) }, '+ Usage au dépôt')));
   if (prevus.length) {
     corps.append(el('div', { class: 'titre-section' }, `Prévus (${prevus.length})`));
     prevus.forEach(d => corps.append(carteDep(d)));
   }
-  corps.append(el('div', { class: 'titre-section' }, `Partis (${partis.length})`));
-  if (!partis.length) corps.append(el('p', { class: 'aide' }, 'Personne n\'est dehors avec du matériel.'));
-  partis.forEach(d => corps.append(carteDep(d)));
-  const arch = el('details', { class: 'dossier', style: 'margin-top:16px' }, el('summary', {}, `Rentrés · archivés (${rentres.length})`));
-  rentres.forEach(d => arch.append(el('div', { style: 'padding:0 10px 4px' }, carteDep(d))));
-  corps.append(arch, blocParEmploye(deps));
+  historiqueDeps(corps, deps);
+}
+
+/**
+ * L'historique (Sanji, 27/11) : sorties, usages au dépôt et retours mêlés, du plus récent au plus ancien. Le filtre prend
+ * un ou plusieurs noms : on voit tout ce où l'un d'eux apparaît, seul ou en duo (« les duos peuvent varier »).
+ */
+function historiqueDeps(corps, deps) {
+  const tout = deps.filter(d => d.statut !== 'prevu').sort((a, b) => (b.depart_le || '').localeCompare(a.depart_le || ''));
+  corps.append(el('div', { class: 'titre-section' }, 'Historique : sorties et retours'));
+  const noms = [...new Set(tout.flatMap(d => d.employes || []))].filter(n => n !== DEPOT).sort(triFr);
+  etat.filtreDep = (etat.filtreDep || []).filter(n => noms.includes(n));
+  if (noms.length) {
+    corps.append(el('div', { class: 'puces', style: 'flex-wrap:wrap' }, noms.map(n => el('button', {
+      class: etat.filtreDep.includes(n) ? 'actif' : '',
+      onclick: () => { etat.filtreDep = etat.filtreDep.includes(n) ? etat.filtreDep.filter(x => x !== n) : [...etat.filtreDep, n]; principal('kits'); } }, n))));
+    corps.append(el('p', { class: 'aide' }, etat.filtreDep.length ? `Tout ce où ${etat.filtreDep.join(' ou ')} apparaît · touche un nom pour l'enlever.`
+      : 'Touche un ou plusieurs noms pour ne voir qu\'eux.'));
+  }
+  const choisis = tout.filter(d => !etat.filtreDep.length || (d.employes || []).some(n => etat.filtreDep.includes(n)));
+  if (!choisis.length) { corps.append(el('p', { class: 'aide' }, tout.length ? 'Rien pour ces noms.' : 'Rien pour l\'instant.')); return; }
+  const montres = etat.toutDep ? choisis : choisis.slice(0, 40);
+  montres.forEach(d => corps.append(entreeHisto(d)));
+  if (choisis.length > montres.length) corps.append(el('button', { class: 'second', style: 'width:100%', onclick: () => { etat.toutDep = true; principal('kits'); } },
+    `Voir les ${choisis.length - montres.length} plus anciens`));
+}
+
+/** Une ligne de l'historique : la date, sortie ou retour, qui, et ce qui est sorti ou revenu. */
+function entreeHisto(d) {
+  const rendu = d.statut === 'rendu';
+  const qui = (d.employes || []).join(' + ');
+  const titre = rendu ? `↩ Retour${qui ? ' par ' + qui : ' (qui ? non précisé)'}` : d.interne ? 'Usage au dépôt' : `→ Sorti pour ${qui || '?'}`;
+  const details = rendu ? (d.retour || []).filter(Boolean).map(texteRetourLigne)
+    : (d.preleve || []).map(p => { const o = trouver(p.t, p.id); return `${textePris(p, o)} · ${o ? (o.nom_court || o.nom || o.ref) : p.id}`; });
+  return el('div', { class: 'carte', style: 'cursor:pointer;display:block', onclick: () => fenetreDep(d) },
+    el('div', { class: 'aide' }, `${jourHeure(d.depart_le)}${d.motif ? ' · ' + d.motif : ''}`),
+    el('div', { style: `font-weight:700${rendu ? ';color:var(--vert)' : ''}` }, titre),
+    details.map(x => el('div', { style: 'font-size:14px' }, `• ${x}`)),
+    d.statut === 'rentre' && !d.interne ? el('div', { class: 'aide' }, `(ancienne façon : retour noté le ${jourHeure(d.retour_le)})`) : null);
+}
+
+/** Une ligne d'un retour, en clair. */
+function texteRetourLigne(r) {
+  const o = trouver(r.t, r.id);
+  const nom = o ? (o.nom_court || o.nom || o.ref) : r.id;
+  if (r.t === 'bobines') { const m = (r.metres || []).map(Number); return `${m.length} bobine${m.length > 1 ? 's' : ''} (${m.map(x => nombreJoli(x)).join(' + ')} ml) · ${nom}`; }
+  if (r.t === 'descentes') return [num(r.cartons) ? `${nombreJoli(num(r.cartons))} carton(s)` : null, num(r.tuyaux) ? `${nombreJoli(num(r.tuyaux))} descente(s) à l'unité` : null].filter(Boolean).join(' + ') + ` · ${nom}`;
+  return `${nombreJoli(num(r.n) ?? 0)} ${uniteLigne(r.t, o, null)} · ${nom}`;
 }
 
 function carteDep(d) {
@@ -2149,6 +2202,7 @@ async function partirPrevu(d0) {
 /** Un déploiement : ce qui est parti (et revenu) ; s'il est dehors : Retour, Ils prennent encore, Supprimer (erreur). */
 function fenetreDep(d0) {
   const d = trouver('deploiements', d0.id) || d0;
+  if (d.statut === 'rendu') { fenetreRendu(d); return; }
   const rentre = d.statut === 'rentre';
   const lignes = (d.preleve || []).map((p, i) => {
     const o = trouver(p.t, p.id);
@@ -2169,7 +2223,7 @@ function fenetreDep(d0) {
       rentre && !d.interne ? `rentré le ${jourHeure(d.retour_le)}${d.retour_par ? ' (noté par ' + d.retour_par + ')' : ''}` : null,
     ].filter(Boolean).join(' · ')),
     lignes.length ? lignes : el('p', { class: 'aide' }, 'Rien n\'est parti.'),
-    rentre ? null : el('button', { class: 'principal', onclick: () => fenetreRetour(d) }, 'Retour : noter ce qui revient'),
+    rentre ? null : el('p', { class: 'aide' }, 'Ce qui revient se note avec « ↩ Retour », en haut de la page, sans lien avec ce départ.'),
     rentre ? null : el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: () => editeurDepart(d, { ajout: true }) }, '+ Ils prennent encore…'),
     rentre ? null : el('button', { class: 'second danger', style: 'width:100%;margin-top:8px', onclick: async ev => {
       if (!(await confirmer('Supprimer ce départ (erreur de saisie) ? Tout ce qu\'il avait pris revient dans le stock.'))) return;
@@ -2365,9 +2419,9 @@ function mouvementsDepart(depId, qui, motif, lignes, quand) {
         if (i >= 0) { a.metres.splice(i, 1); pris.push(m); }
       });
       while (pris.length < n && a.metres.length) pris.push(a.metres.shift());
-      pris.forEach(m => a.sorties.push({ m, ouvrier: qui || null, depuis: quand, par: etat.identifiant, dep: depId }));
+      // 27/11 : la bobine quitte le dépôt, point (plus de suivi « sortie, chez qui » ; un bout qui revient se note en retour)
       Object.assign(mvt, { n: pris.length, unite: 'bobine(s)', bobines: pris, m: somme(pris) });
-      Object.assign(a.champs, { metres: a.metres, sorties: a.sorties, mouvement: mvt });
+      Object.assign(a.champs, { metres: a.metres, mouvement: mvt });
       if (pris.length < n) { mvt.manque = n - pris.length; a.champs.manque = { quand, par: etat.identifiant, dep: depId, n: n - pris.length }; }
       preleve.push({ t: l.t, id: o.id, metres: pris });
       continue;
@@ -2465,11 +2519,12 @@ async function appliquerRetour(d0, valeurs, supprimer, remettrePrevu) {
     const mvt = { type: 'depart_retour', dep: d.id, ouvrier: qui, quand, par: etat.identifiant, ...(supprimer || remettrePrevu ? { annule: true } : {}) };
     if (p.t === 'bobines') {
       const restes = (Array.isArray(v) ? v : []).map(Number);
+      // Ancienne façon (avant le 27/11) : les bobines d'un départ étaient notées « sorties » ; depuis, elles quittent le dépôt
+      const ancienne = sorties(o).some(s => s.dep === d.id);
       (p.metres || []).forEach((m, j) => {
-        // La bobine est encore notée « sortie » pour ce départ : on l'enlève ; sinon (déjà ramenée par le ±), on ne la compte pas deux fois
+        // Encore notée « sortie » pour ce départ : on l'enlève ; ancienne façon et plus notée (déjà ramenée) : pas deux fois
         const k = a.sorties.findIndex(s => s.dep === d.id && Number(s.m) === Number(m));
-        if (k < 0) return;
-        a.sorties.splice(k, 1);
+        if (k >= 0) a.sorties.splice(k, 1); else if (ancienne) return;
         if ((restes[j] || 0) > 0) a.metres.push(restes[j]);
       });
       Object.assign(mvt, { n: restes.filter(x => x > 0).length, unite: 'bobine(s)', bobines: p.metres || [], restes, m: somme(p.metres || []), retour: somme(restes) });
@@ -2498,42 +2553,193 @@ async function appliquerRetour(d0, valeurs, supprimer, remettrePrevu) {
   await ecrireLot(lot);
 }
 
-/** « Par employé » : qui a pris quoi, ce qui est revenu, ce qui est utilisé, ce qui est encore dehors (binômes : sous chacun). */
-function blocParEmploye(deps) {
-  const det = el('details', { class: 'dossier', style: 'margin-top:12px' }, el('summary', {}, 'Par employé : qui a pris quoi'));
-  const par = new Map();
-  deps.filter(d => d.statut !== 'prevu').forEach(d => (d.employes || []).forEach(e => { if (!par.has(e)) par.set(e, []); par.get(e).push(d); }));
-  if (!par.size) det.append(el('p', { class: 'aide', style: 'padding:0 14px 10px' }, 'Rien pour l\'instant.'));
-  [...par.keys()].sort(triFr).forEach(e => {
-    const l = par.get(e).sort((a, b) => (b.depart_le || '').localeCompare(a.depart_le || ''));
-    const enCours = l.filter(d => d.statut === 'parti').length;
-    const totaux = new Map();
-    l.forEach(d => (d.preleve || []).forEach((p, i) => {
-      const o = trouver(p.t, p.id);
-      const u = unitePrise(p, o);
-      const k = `${p.t}|${p.id}|${u}`;
-      const x = totaux.get(k) || { nom: o ? (o.nom_court || o.nom || o.ref) : p.id, u, pris: 0, revenu: 0, dehors: 0 };
-      const pr = prisN(p);
-      x.pris += pr;
-      if (d.statut === 'parti') x.dehors += pr; else x.revenu += revenuN(p, (d.retour || [])[i]);
-      totaux.set(k, x);
-    }));
-    const lignes = [...totaux.values()].sort((a, b) => triFr(a.nom, b.nom));
-    const tableau = el('table', { class: 'tableau' },
-      el('thead', {}, el('tr', {}, ['Article', 'Pris', 'Revenu', 'Utilisé', 'Encore dehors'].map((c, i) => el('th', { class: i === 0 ? 'col1' : '' }, c)))),
-      el('tbody', {}, lignes.map(x => el('tr', {},
-        el('td', { class: 'col1' }, x.nom),
-        el('td', {}, `${nombreJoli(x.pris)} ${x.u}`),
-        el('td', {}, x.revenu ? `${nombreJoli(x.revenu)} ${x.u}` : '—'),
-        el('td', { class: 'nombre' }, `${nombreJoli(Math.max(0, x.pris - x.revenu - x.dehors))} ${x.u}`),
-        el('td', {}, x.dehors ? `${nombreJoli(x.dehors)} ${x.u}` : '—')))));
-    det.append(el('details', { class: 'dossier', style: 'margin:0 10px 8px' },
-      el('summary', {}, e, el('span', { class: 'compte' }, `${l.length} départ${l.length > 1 ? 's' : ''}${enCours ? ` · ${enCours} dehors` : ''}`)),
-      el('div', { class: 'tableau-cadre', style: 'margin:0 10px 10px' }, tableau),
-      el('div', { style: 'padding:0 10px 6px' }, l.map(d => carteDep(d)))));
-  });
-  return det;
+// ------------------------------------------------------------------ ↩ Retour (27/11)
+
+/**
+ * ↩ Retour (Sanji, 27/11 : « telle personne m'a rendu telle quantité » ; « si quelqu'un me ramène une bobine, je dois noter
+ * qui ajoute du contenu au stock, dans le cas où je le sais ») : qui (facultatif), quoi, combien ; le stock remonte. Aucun
+ * lien avec un départ. Accessoires : une quantité ; descentes : cartons entiers et/ou à l'unité ; bobines : la longueur de
+ * chacune, en mètres ou en kilos (mètres = kg ÷ coefficient de la largeur, comme au comptage). Mêmes règles que l'appli.
+ */
+function ajouterAuRetour(b, t, o, redessiner) {
+  let l = b.lignes.find(x => x.t === t && x.id === o.id);
+  if (!l) { l = { t, id: o.id, n: 0, cartons: 0, unites: 0, bobines: [] }; b.lignes.push(l); }
+  if (t === 'descentes') l.unites += 1; else if (t !== 'bobines') l.n += 1;
+  redessiner();
 }
+
+function editeurRetour() {
+  const brouillon = { qui: [], note: '', lignes: [] };
+  const zone = el('div');
+  const msg = el('p', { class: 'erreur' });
+  const vide = l => !(l.n > 0 || l.cartons > 0 || l.unites > 0 || l.bobines.length);
+  function compteur(libelle, valeur, changer) {
+    const vue = el('span', { class: 'n' }, nombreJoli(valeur));
+    const mettre = x => { const v = Math.max(0, x); vue.textContent = nombreJoli(v); changer(v); };
+    let v = valeur;
+    return el('div', { class: 'rangee', style: 'align-items:center;margin:4px 0' },
+      el('span', { class: 'aide etire' }, libelle),
+      el('button', { class: 'petit', onclick: () => { v = Math.max(0, v - 1); mettre(v); } }, '−'), vue,
+      el('button', { class: 'petit', onclick: () => { v = v + 1; mettre(v); } }, '+'));
+  }
+  function dessiner() {
+    vider(zone);
+    const noms = [...new Set([...employesDuCarnet(), ...brouillon.qui])];
+    const blocQui = el('div', { class: 'puces', style: 'flex-wrap:wrap' },
+      noms.map(nm => el('button', { class: brouillon.qui.includes(nm) ? 'actif' : '', onclick: () => {
+        brouillon.qui = brouillon.qui.includes(nm) ? brouillon.qui.filter(x => x !== nm) : [...brouillon.qui, nm]; dessiner();
+      } }, nm)));
+    const note = el('input', { type: 'text', value: brouillon.note, placeholder: 'chantier, remarque… (facultatif)', oninput: e => { brouillon.note = e.target.value; } });
+    const panier = el('div');
+    if (!brouillon.lignes.length) panier.append(el('p', { class: 'aide' }, 'Rien pour l\'instant : ajoute, scanne, ou passe à la douchette.'));
+    brouillon.lignes.forEach((l, i) => {
+      const o = trouver(l.t, l.id);
+      const nom = (o && (o.nom_court || o.nom)) || l.id;
+      const corps = [];
+      if (l.t === 'bobines') {
+        const coef = o ? coefBobine(o) : null;
+        l.bobines.forEach((m, j) => corps.push(el('div', { class: 'rangee', style: 'align-items:center' },
+          el('span', { class: 'etire' }, `Bobine de ${nombreJoli(m)} ml`),
+          boutonSupprimer('Enlever cette bobine', () => { l.bobines.splice(j, 1); dessiner(); }, 'petit'))));
+        const saisie = el('input', { type: 'text', inputmode: 'decimal', placeholder: coef ? 'mètres, ou kilos' : 'mètres', style: 'max-width:140px' });
+        const lire = () => { const v = Number(String(saisie.value).replace(/\s/g, '').replace(',', '.')); return isNaN(v) || v <= 0 ? null : v; };
+        corps.push(el('div', { class: 'rangee', style: 'align-items:center' }, saisie,
+          el('button', { class: 'petit', onclick: () => { const v = lire(); if (v) { l.bobines.push(v); dessiner(); } } }, '+ en mètres'),
+          coef ? el('button', { class: 'petit', onclick: () => { const v = lire(); if (v) { const m = Math.floor(v / coef + 1e-9); if (m > 0) { l.bobines.push(m); dessiner(); } } } }, `+ en kg (÷ ${nombreJoli(coef)})`) : null));
+      } else if (l.t === 'descentes') {
+        corps.push(compteur('Cartons entiers', l.cartons, v => { l.cartons = v; }), compteur('À l\'unité', l.unites, v => { l.unites = v; }));
+      } else {
+        corps.push(compteur(uniteLigne(l.t, o, null), l.n, v => { l.n = v; }));
+      }
+      panier.append(el('div', { class: 'carte', style: 'display:block' },
+        el('div', { class: 'rangee', style: 'align-items:center' }, el('div', { class: 'nom etire', style: 'font-weight:700' }, nom),
+          boutonSupprimer('Enlever cette ligne', () => { brouillon.lignes.splice(i, 1); dessiner(); })), corps));
+    });
+    ajouterA(zone,
+      el('h2', {}, '↩ Retour au dépôt'),
+      el('p', { class: 'aide' }, 'Quelqu\'un rapporte du matériel : le stock remonte. Sans lien avec un départ.'),
+      el('label', {}, 'Qui le rapporte ? (facultatif)'), blocQui,
+      el('label', {}, 'Chantier / note (facultatif)'), note,
+      el('label', {}, `Ce qui revient (${brouillon.lignes.length})`), panier,
+      el('div', { class: 'rangee', style: 'margin-top:10px' },
+        el('button', { class: 'second etire', onclick: () => choisirArticle(brouillon, dessiner, ajouterAuRetour, 'Ce qui revient') }, '+ Ajouter un article'),
+        el('button', { class: 'second', onclick: () => scanner(code => {
+          const x = trouverParCode(code);
+          if (!x) { alert(`Code inconnu : ${code}`); return; }
+          ajouterAuRetour(brouillon, x.t, x.o, dessiner);
+        }) }, '▣ Scanner')),
+      msg,
+      el('button', { class: 'principal', onclick: async ev => {
+        msg.textContent = '';
+        if (brouillon.lignes.every(vide)) { msg.textContent = 'Ajoute au moins un article, avec une quantité.'; return; }
+        const b = ev.currentTarget; b.disabled = true;
+        try { await appliquerRendu(brouillon); fermerFenetre(); ecrireStockage('sd_sous_kits', 'deploiement'); principal('kits'); }
+        catch (e) { msg.textContent = e.message; b.disabled = false; }
+      } }, 'Enregistrer le retour (le stock remonte)'),
+      el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: fermerFenetre }, 'Annuler'));
+  }
+  dessiner();
+  ouvrirFenetre(zone, { fixe: true });
+  etat.kitEnCours = { brouillon, dessiner, ajouteur: ajouterAuRetour };     // la douchette ajoute au retour
+}
+
+function nouvelIdRetour() { return nouvelIdDep().replace(/^DEP-/, 'REN-'); }
+
+/** Le mouvement d'un retour : un « retour (déploiement) » pour l'export, marqué « rendu ». */
+function mvtRendu(id, qui, quand, note) {
+  return { type: 'depart_retour', rendu: true, dep: id, ouvrier: qui || null, quand, par: etat.identifiant, ...(note ? { motif: note } : {}) };
+}
+
+async function appliquerRendu(b) {
+  await chargerTout();                              // le stock frais, juste avant d'y toucher
+  const id = nouvelIdRetour();
+  const qui = b.qui.join(' + ') || null;
+  const note = b.note.trim().slice(0, 120) || null;
+  const quand = new Date().toISOString();
+  const lot = [], retour = [];
+  b.lignes.filter(l => l.n > 0 || l.cartons > 0 || l.unites > 0 || l.bobines.length).forEach(l => {
+    const o = trouver(l.t, l.id);
+    if (!o) return;
+    const mvt = mvtRendu(id, qui, quand, note);
+    const champs = {};
+    if (l.t === 'bobines') {
+      champs.metres = [...metres(o), ...l.bobines];
+      Object.assign(mvt, { n: l.bobines.length, unite: 'bobine(s)', bobines: l.bobines, m: somme(l.bobines), retour: somme(l.bobines) });
+      retour.push({ t: l.t, id: l.id, metres: l.bobines });
+    } else if (l.t === 'descentes') {
+      const pc = num(o.par_carton) || 1, c = l.cartons, u = l.unites;
+      if (u === 0) Object.assign(mvt, { n: c, unite: 'cartons' });
+      else if (c === 0) Object.assign(mvt, { n: u, unite: 'descentes' });
+      else Object.assign(mvt, { n: c * pc + u, unite: 'descentes', cartons: c, tuyaux: u });
+      // Jamais comptée : le retour est noté, le stock (inconnu) ne bouge pas (même règle qu'au départ)
+      if (num(o.cartons) !== null || num(o.tuyaux) !== null) {
+        if (c > 0) champs.cartons = (num(o.cartons) ?? 0) + c;
+        if (u > 0) champs.tuyaux = (num(o.tuyaux) ?? 0) + u;
+      }
+      retour.push({ t: l.t, id: l.id, cartons: c, tuyaux: u });
+    } else {
+      Object.assign(mvt, { n: l.n, unite: uniteLigne(l.t, o, null) });
+      if ((o.mode || 'quantite') === 'niveau') mvt.niveau_inchange = true;
+      else if (num(o.quantite) !== null) champs.quantite = num(o.quantite) + l.n;
+      retour.push({ t: l.t, id: l.id, n: l.n });
+    }
+    champs.mouvement = mvt;
+    lot.push({ table: l.t, id: o.id, champs });
+  });
+  lot.push({ table: 'deploiements', id, champs: { statut: 'rendu', employes: b.qui, interne: false, motif: note, lignes: retour, preleve: [], retour,
+    depart_le: quand, depart_par: etat.identifiant, cree_par: etat.identifiant, pour_le: aujourdhui(), supprime: false } });
+  await ecrireLot(lot);
+}
+
+/** Un retour de l'historique : ce qui est revenu ; « Supprimer (erreur) » fait redescendre le stock. */
+function fenetreRendu(d) {
+  ouvrirFenetre(el('div', {},
+    el('h2', {}, nomDep(d)),
+    el('p', { class: 'aide' }, `Le ${jourHeure(d.depart_le)}${d.depart_par ? ' (noté par ' + d.depart_par + ')' : ''}`),
+    (d.retour || []).filter(Boolean).map(r => el('div', { class: 'ligne-panier' }, el('div', { class: 'etire' }, `• ${texteRetourLigne(r)}`))),
+    el('button', { class: 'second danger', style: 'width:100%;margin-top:8px', onclick: async ev => {
+      if (!(await confirmer('Supprimer ce retour (erreur de saisie) ? Ce qui avait été ajouté au stock en est retiré.'))) return;
+      const b = ev.currentTarget; b.disabled = true;
+      try { await supprimerRendu(d); fermerFenetre(); principal('kits'); } catch (e) { alert(e.message); b.disabled = false; }
+    } }, 'Supprimer (erreur) : le stock redescend'),
+    el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: fermerFenetre }, 'Fermer')));
+}
+
+/** Supprimer un retour (erreur) : le stock redescend ; ses mouvements sont réécrits « defait » à la même heure. */
+async function supprimerRendu(d0) {
+  await chargerTout();
+  const d = trouver('deploiements', d0.id) || d0;
+  const qui = (d.employes || []).join(' + ') || null;
+  const quand = d.depart_le || new Date().toISOString();
+  const lot = [];
+  (d.retour || []).filter(Boolean).forEach(r => {
+    const o = trouver(r.t, r.id);
+    if (!o) return;
+    const mvt = { ...mvtRendu(d.id, qui, quand, d.motif || null), defait: true };
+    const champs = {};
+    if (r.t === 'bobines') {
+      const m = (r.metres || []).map(Number), reste = metres(o).slice();
+      m.forEach(x => { const i = reste.indexOf(x); if (i >= 0) reste.splice(i, 1); });
+      champs.metres = reste;
+      Object.assign(mvt, { n: m.length, unite: 'bobine(s)', bobines: m, m: somme(m), retour: somme(m) });
+    } else if (r.t === 'descentes') {
+      const c = num(r.cartons) ?? 0, u = num(r.tuyaux) ?? 0;
+      if (c > 0 && num(o.cartons) !== null) champs.cartons = Math.max(0, num(o.cartons) - c);
+      if (u > 0 && num(o.tuyaux) !== null) champs.tuyaux = Math.max(0, num(o.tuyaux) - u);
+      Object.assign(mvt, u === 0 ? { n: c, unite: 'cartons' } : { n: u + c * (num(o.par_carton) || 1), unite: 'descentes' });
+    } else {
+      const n = num(r.n) ?? 0;
+      Object.assign(mvt, { n, unite: uniteLigne(r.t, o, null) });
+      if ((o.mode || 'quantite') !== 'niveau' && num(o.quantite) !== null) champs.quantite = Math.max(0, num(o.quantite) - n);
+    }
+    champs.mouvement = mvt;
+    lot.push({ table: r.t, id: o.id, champs });
+  });
+  lot.push({ table: 'deploiements', id: d.id, champs: { supprime: true } });
+  await ecrireLot(lot);
+}
+
+// (« Par employé » : remplacé le 27/11 par l'historique filtré ; avec des duos qui changent, ses comptes ne voulaient plus rien dire)
 
 function ouvrirFenetre(contenu, options) {
   // On remplace la fenêtre ouverte sans « fermer » le kit en cours (choix d'un article, scanner, questions…)
