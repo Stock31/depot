@@ -239,6 +239,24 @@ function metresDescente(o) {
   if (c === null && t === null) return null;
   return ((c ?? 0) * (num(o.par_carton) ?? 0) + (t ?? 0)) * longueurTuyau();
 }
+/** Les descentes qu'on peut sortir à l'unité : le vrac, plus ce qu'il y a dans les cartons (null = jamais comptée). */
+function vracDisponible(o) {
+  const c = num(o.cartons), t = num(o.tuyaux);
+  if (c === null && t === null) return null;
+  return (t ?? 0) + (c ?? 0) * (num(o.par_carton) > 0 ? num(o.par_carton) : 0);
+}
+/**
+ * Sortir n descentes à l'unité : s'il n'y en a pas assez en vrac mais qu'il reste des cartons, on ouvre les cartons qu'il
+ * faut, et le reste du carton ouvert passe en vrac (Sanji, 04/12 : « c'est un carton qui s'ouvre »), comme dans l'appli.
+ */
+function sortirVrac(cartons, tuyaux, parCarton, n) {
+  const pc = parCarton > 0 ? parCarton : null;
+  if (n <= tuyaux || !pc || cartons <= 0) { const s = Math.min(n, tuyaux); return { cartons, tuyaux: tuyaux - s, sorti: s, ouverts: 0 }; }
+  const ouverts = Math.min(cartons, Math.ceil((n - tuyaux) / pc));
+  const vrac = tuyaux + ouverts * pc;
+  const s = Math.min(n, vrac);
+  return { cartons: cartons - ouverts, tuyaux: vrac - s, sorti: s, ouverts };
+}
 const metres = o => Array.isArray(o.metres) ? o.metres.map(Number).filter(x => !isNaN(x)) : [];
 const sorties = o => Array.isArray(o.sorties) ? o.sorties : [];
 
@@ -268,7 +286,7 @@ const enAlerte = s => s === 'MANQUE' || s === 'SIGNALER' || s === 'VUE';
 /** Ce qu'on peut prendre maintenant (null = on ne sait pas : compté au niveau, ou jamais compté). */
 function disponible(t, o, u) {
   if (t === 'bobines') return metres(o).length;
-  if (t === 'descentes') return num(o[u || 'tuyaux']);
+  if (t === 'descentes') return (u || 'tuyaux') === 'tuyaux' ? vracDisponible(o) : num(o[u]);
   if ((o.mode || 'quantite') === 'niveau') return null;
   return num(o.quantite);
 }
@@ -325,6 +343,10 @@ function mouvementTexte(m) {
   const qui = m.ouvrier ? ` (${m.ouvrier})` : '';
   const unite = m.unite ? ' ' + m.unite : '';
   const n = nombreJoli(num(m.n)), mm = nombreJoli(num(m.m));
+  const ouv = num(m.cartons_ouverts) > 0 ? ` (${nombreJoli(num(m.cartons_ouverts))} carton${num(m.cartons_ouverts) > 1 ? 's' : ''} ouvert${num(m.cartons_ouverts) > 1 ? 's' : ''})` : '';
+  return mouvementBrut(m, qui, unite, n, mm) + ouv;
+}
+function mouvementBrut(m, qui, unite, n, mm) {
   switch (m.type) {
     case 'entree': return `Entrée +${n}${unite}${qui}`;
     case 'sortie': return `Sortie −${n}${unite}${qui}`;
@@ -2392,7 +2414,8 @@ function calculerManques(lignes) {
       return pris < n ? [`• ${o.nom_court || o.nom} : ${n} bobine(s), ${pris} au dépôt`] : [];
     }
     if (l.t === 'accessoires' && (o.mode || 'quantite') === 'niveau') return [];
-    const avant = num(o[l.t === 'descentes' ? (l.u || 'tuyaux') : 'quantite']);
+    const avant = l.t === 'descentes' && (l.u || 'tuyaux') === 'tuyaux' ? vracDisponible(o)   // à l'unité : on ouvre un carton s'il le faut
+      : num(o[l.t === 'descentes' ? (l.u || 'tuyaux') : 'quantite']);
     if (avant === null) return [];
     return n > avant ? [`• ${o.nom_court || o.nom} : ${nombreJoli(n)} pris, ${nombreJoli(avant)} en stock`] : [];
   });
@@ -2437,6 +2460,16 @@ function mouvementsDepart(depId, qui, motif, lignes, quand) {
     if (avant === null) {                                         // jamais compté : noté, le stock (inconnu) ne bouge pas
       a.champs.mouvement = mvt;
       preleve.push({ t: l.t, id: o.id, champ, n: 0, voulu: n, inconnu: true });
+      continue;
+    }
+    if (l.t === 'descentes' && champ === 'tuyaux') {             // pas assez à l'unité mais des cartons derrière : on ouvre un carton (04/12)
+      const cartons = 'cartons' in a.champs ? a.champs.cartons : (num(o.cartons) ?? 0);
+      const s = sortirVrac(cartons, avant, num(o.par_carton), n);
+      a.champs.tuyaux = s.tuyaux;
+      if (s.ouverts > 0) { a.champs.cartons = s.cartons; mvt.cartons_ouverts = s.ouverts; }
+      a.champs.mouvement = mvt;
+      if (n - s.sorti > 0) { mvt.manque = n - s.sorti; a.champs.manque = { quand, par: etat.identifiant, dep: depId, n: n - s.sorti }; }
+      preleve.push({ t: l.t, id: o.id, champ, n: s.sorti, voulu: n });
       continue;
     }
     const retire = Math.min(n, avant);
