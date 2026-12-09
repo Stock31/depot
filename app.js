@@ -257,6 +257,17 @@ function sortirVrac(cartons, tuyaux, parCarton, n) {
   const s = Math.min(n, vrac);
   return { cartons: cartons - ouverts, tuyaux: vrac - s, sorti: s, ouverts };
 }
+/**
+ * Un accessoire compté à l'unité avec la contenance d'un carton (Sanji, 08/12 : les silicones « en carton et unité »,
+ * 1 carton = 24) : la quantité est le total d'unités, lue et tapée en cartons + unités (comme dans l'appli 0.14.7).
+ */
+function enCartonsEtUnites(o) {
+  return num(o.par_carton) > 0 && (o.mode || 'quantite') === 'quantite' && !String(o.unite || '').toLowerCase().startsWith('carton');
+}
+function texteCartonsEtUnites(q, pc) {
+  const c = Math.floor(q / pc + 1e-9), r = q - c * pc;
+  return `${nombreJoli(c)} carton${c > 1 ? 's' : ''}` + (r > 0 ? ` + ${nombreJoli(r)}` : '');
+}
 const metres = o => Array.isArray(o.metres) ? o.metres.map(Number).filter(x => !isNaN(x)) : [];
 const sorties = o => Array.isArray(o.sorties) ? o.sorties : [];
 
@@ -307,7 +318,8 @@ function valeurCourte(tab, o) {
   switch (o.mode || 'quantite') {
     case 'niveau': return niv ? niveauLibelle(niv) : null;
     case 'mixte': return (q === null && !niv) ? null : `${q === null ? '?' : nombreJoli(q)} + ${niv ? niveauLibelle(niv) : '?'}`;
-    default: return q === null ? null : nombreJoli(q) + (o.unite ? ' ' + o.unite : '');
+    default: return q === null ? null : enCartonsEtUnites(o) ? texteCartonsEtUnites(q, num(o.par_carton))
+      : nombreJoli(q) + (o.unite ? ' ' + o.unite : '');
   }
 }
 
@@ -324,7 +336,7 @@ function resume(tab, o) {
   switch (o.mode || 'quantite') {
     case 'niveau': return niv ? `Niveau ${niveauLibelle(niv)}` : null;
     case 'mixte': return (q === null && !niv) ? null : `${q === null ? '?' : nombreJoli(q)} fermé(s), ouvert ${niv ? niveauLibelle(niv) : '?'}`;
-    default: return q === null ? null : nombreJoli(q) + (o.unite ? ' ' + o.unite : '');
+    default: return q === null ? null : nombreJoli(q) + (o.unite ? ' ' + o.unite : '') + (enCartonsEtUnites(o) ? ` (${texteCartonsEtUnites(q, num(o.par_carton))})` : '');
   }
 }
 
@@ -1755,6 +1767,7 @@ const EDITEURS = {
 
 /** La case Stock : un nombre ou un niveau se tape sur place ; bobines, descentes et « mixte » ouvrent une petite fenêtre. */
 function editeurStock(t, o) {
+  if (t === 'accessoires' && enCartonsEtUnites(o)) return { type: 'fenetre', ouvrir: () => fenetreCompter(t, o) };
   if (t === 'accessoires' && (o.mode || 'quantite') === 'quantite') {
     const initial = num(o.quantite) === null ? '' : nombreJoli(num(o.quantite));
     return { type: 'nombre', valeur: initial, lire: v => {
@@ -1832,6 +1845,21 @@ function fenetreCompter(t, o) {
     tu.dataset.descente = 'tuyaux'; tu.dataset.titre = 'Cartons ou descentes ?';
     corps.push(el('label', {}, 'Cartons'), c, el('label', {}, 'Descentes (hors cartons)'), tu);
     lire = () => ({ cartons: lireNombreCase(c.value, '').valeur ?? 0, tuyaux: lireNombreCase(tu.value, '').valeur ?? 0 });
+  } else if (enCartonsEtUnites(o)) {
+    // Cartons + unités (08/12) : on enregistre le total d'unités
+    const pc = num(o.par_carton), unite = o.unite || 'unités';
+    const q0 = num(o.quantite);
+    const c0 = q0 === null ? null : Math.floor(q0 / pc + 1e-9);
+    const c = champTexte(c0 === null ? '' : nombreJoli(c0), 'cartons'), u = champTexte(q0 === null ? '' : nombreJoli(q0 - c0 * pc), unite);
+    const total = el('p', { class: 'aide' });
+    const maj = () => { const tc = lireNombreCase(c.value, '').valeur ?? 0, tu = lireNombreCase(u.value, '').valeur ?? 0; total.textContent = `Total : ${nombreJoli(tc * pc + tu)} ${unite}`; };
+    c.addEventListener('input', maj); u.addEventListener('input', maj); maj();
+    corps.push(el('p', { class: 'aide' }, `1 carton = ${nombreJoli(pc)} ${unite}`), el('label', {}, 'Cartons'), c, el('label', {}, `${unite.charAt(0).toUpperCase() + unite.slice(1)} hors carton`), u, total);
+    lire = () => {
+      const tc = lireNombreCase(c.value, '').valeur, tu = lireNombreCase(u.value, '').valeur;
+      if (tc === null && tu === null) throw new Error('Indique les cartons et/ou les unités.');
+      return { quantite: (tc ?? 0) * pc + (tu ?? 0) };
+    };
   } else {
     const c = champTexte(nb(o.quantite), 'cartons fermés');
     const n = choixListe([[null, '— niveau —'], ...niveaux()], o.niveau);
