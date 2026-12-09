@@ -2973,9 +2973,16 @@ function choisirArticle(brouillon, retour, ajouteur, titre) {
   const zone = el('div');
   const champ = el('input', { type: 'search', placeholder: 'Réf ou nom (ex. coude 80 blanc)' });
   const res = el('div', { class: 'choix' });
-  // ajouteur : ajouterAuKit (kit vente) ou ajouterAuDepart (kit déploiement)
-  const ajouter = (t, o) => { ouvrirFenetre(zonePanier); (ajouteur || ajouterAuKit)(brouillon, t, o, retour); };
+  const fait = el('p', { class: 'aide', style: 'color:var(--accent);font-weight:600;min-height:1.2em' });
   const zonePanier = etat.fenetre.firstChild.firstChild;
+  // ajouteur : ajouterAuKit (kit vente), ajouterAuDepart (départ) ou ajouterAuRetour (retour).
+  // Départ (Sanji, 09/12) : toucher un article demande combien, puis on reste dans la liste pour le suivant.
+  const ajouter = ajouteur === ajouterAuDepart
+    ? (t, o) => {
+        if (t === 'bobines') { choisirBobines(brouillon, o, brouillon.lignes.find(x => x.t === t && x.id === o.id), () => {}); return; }
+        demanderCombien(brouillon, t, o, texte => { fait.textContent = `✓ ${texte}`; });
+      }
+    : (t, o) => { ouvrirFenetre(zonePanier); (ajouteur || ajouterAuKit)(brouillon, t, o, retour); };
   function dessiner() {
     vider(res);
     const mots = normaliser(champ.value).split(/\s+/).filter(Boolean);
@@ -3003,10 +3010,46 @@ function choisirArticle(brouillon, retour, ajouteur, titre) {
     }
   }
   champ.addEventListener('input', dessiner);
-  zone.append(el('h2', {}, titre || 'Ajouter au kit'), champ, res,
-    el('button', { class: 'second', style: 'width:100%;margin-top:10px', onclick: () => { ouvrirFenetre(zonePanier); retour(); } }, 'Retour au panier'));
+  const depart = ajouteur === ajouterAuDepart;
+  zone.append(el('h2', {}, titre || 'Ajouter au kit'),
+    depart ? el('p', { class: 'aide' }, 'Touche un article, dis combien, puis passe au suivant.') : null,
+    champ, depart ? fait : null, res,
+    el('button', { class: depart ? 'principal' : 'second', style: 'width:100%;margin-top:10px', onclick: () => { ouvrirFenetre(zonePanier); retour(); } },
+      depart ? 'Terminé : retour au départ' : 'Retour au panier'));
   dessiner();
   ouvrirFenetre(zone);
+  champ.focus();
+}
+
+/**
+ * Sanji, 09/12 : « quand je sélectionne l'item, une fenêtre pour me dire directement la quantité en départ, et j'enchaîne
+ * les uns après les autres, avec un petit bouton valider pour avoir le temps de relire ». Combien pour un article d'un
+ * départ : une descente, Carton ou Unité ; un accessoire en cartons + unités, Carton ou Unité ; sinon OK. La quantité tapée
+ * remplace celle de la ligne. fini(texte) reçoit ce qui a été mis, en clair.
+ */
+function demanderCombien(b, t, o, fini) {
+  const cartonDe = t === 'accessoires' && enCartonsEtUnites(o) ? num(o.par_carton) : null;
+  const champ = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'combien ?' });
+  let fermer;
+  const garder = (u, fois) => {
+    const v = Number(String(champ.value).replace(/\s/g, '').replace(',', '.'));
+    if (!champ.value.trim() || isNaN(v) || v <= 0) { champ.focus(); return; }
+    const n = v * (fois || 1);
+    const unite = t === 'descentes' ? u : undefined;
+    const l = b.lignes.find(x => x.t === t && x.id === o.id && x.u === unite);
+    if (l) l.n = n; else b.lignes.push({ t, id: o.id, n, ...(unite ? { u: unite } : {}) });
+    fermer();
+    const dans = b.lignes.filter(x => x.t === t && x.id === o.id).map(x => `${nombreJoli(num(x.n) ?? 1)} ${uniteLigne(t, o, x.u)}`).join(' + ');
+    fini(`${o.nom_court || o.nom} : ${dans}`);
+  };
+  const boutons = t === 'descentes'
+    ? [el('button', { class: 'principal', onclick: () => garder('cartons') }, 'Carton'), el('button', { class: 'principal', onclick: () => garder('tuyaux') }, 'Unité')]
+    : cartonDe
+      ? [el('button', { class: 'principal', onclick: () => garder(undefined, cartonDe) }, `Carton (${nombreJoli(cartonDe)})`), el('button', { class: 'principal', onclick: () => garder(undefined, 1) }, 'Unité')]
+      : [el('button', { class: 'principal', onclick: () => garder(undefined, 1) }, 'Valider')];
+  fermer = petiteFenetre([texteQuestion(`${o.nom_court || o.nom} : combien ?`), el('p', { class: 'aide' }, `En stock : ${resume(t, o) || 'pas encore compté'}`), champ],
+    [el('button', { class: 'second', onclick: () => fermer() }, 'Annuler'), ...boutons],
+    k => { if (k === 'entree') boutons[boutons.length - 1].click(); else fermer(); });
   champ.focus();
 }
 
