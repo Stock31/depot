@@ -520,8 +520,22 @@ async function demarrer() {
     if (rappel === 'oui' && Date.now() - Number(lireStockage('sd_rappel_le') || 0) > 91 * 24 * 3600 * 1000) return ecranRappel();
     await chargerTout();
     principal(etat.onglet);
+    noterOuverture();
   } catch (err) { ecranErreur(err); }
 }
+
+/**
+ * Le site s'affiche (Sanji, 09/12 : savoir quand quelqu'un l'ouvre, mais seulement en passant par Claude ou par Supabase) :
+ * noté dans le document (table « ouvertures »), jamais affiché sur le site. Au plus une fois toutes les 10 minutes.
+ */
+let derniereOuverture = 0;
+function noterOuverture() {
+  if (!etat.identifiant || Date.now() - derniereOuverture < 10 * 60 * 1000) return;
+  derniereOuverture = Date.now();
+  const v = ((document.querySelector('script[src*="app.js"]') || {}).src || '').match(/v=(\d+)/);
+  rpc('noter_ouverture', { ...moi(), p_quoi: 'site', p_version: v ? 'v' + v[1] : null }).catch(() => { derniereOuverture = 0; });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') noterOuverture(); });
 
 /** Une seule fois par appareil : veut-on qu'on redemande le mot de passe tous les 3 mois, pour ne pas l'oublier ? */
 function ecranQuestionRappel() {
