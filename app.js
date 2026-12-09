@@ -2052,30 +2052,49 @@ const kitsActifs = () => tous('kits');
 function nomKit(k) { return (k.client && k.client.trim()) || (k.libelle && k.libelle.trim()) || `Kit du ${jour(k.cree_le || k.maj)}`; }
 function uniteLigne(t, o, u) { return t === 'bobines' ? 'bobine(s)' : t === 'descentes' ? uniteDescente(u) : (o && o.mode === 'mixte' ? 'carton(s) fermé(s)' : (o && o.unite) || 'pièce(s)'); }
 
-/** L'onglet Kits (Sanji, 11/11) : « choisir entre Kit vente et Kit déploiement, même lieu de départ, mais ce sont des sous-menus ». */
+/**
+ * L'onglet Kits (Sanji, 11/11) : « choisir entre Kit vente et Kit déploiement, même lieu de départ, mais ce sont des
+ * sous-menus ». Depuis le 09/12 : « Départs clients » et « Départs employés », qui marchent pareil (maintenant ou plus tard).
+ */
 function pageKits(corps) {
   const sous = lireStockage('sd_sous_kits') === 'deploiement' ? 'deploiement' : 'vente';
-  const nVente = tous('kits').filter(k => !k.pret).length;
   // (27/11 : plus de « dehors » : un départ n'attend plus de retour)
-  const nPrev = tous('deploiements').filter(d => d.statut === 'prevu').length;
-  const infoDep = nPrev ? `${nPrev} prévu${nPrev > 1 ? 's' : ''}` : '';
+  const prevus = clients => tous('deploiements').filter(d => d.statut === 'prevu' && estClientDep(d) === clients).length;
+  const info = n => n ? ` (${n} prévu${n > 1 ? 's' : ''})` : '';
   const choisir = k => { ecrireStockage('sd_sous_kits', k); principal('kits'); };
   corps.append(el('div', { class: 'puces sous-menu' },
-    el('button', { class: sous === 'vente' ? 'actif' : '', onclick: () => choisir('vente') }, `Kits vente${nVente ? ` (${nVente})` : ''}`),
-    el('button', { class: sous === 'deploiement' ? 'actif' : '', onclick: () => choisir('deploiement') }, `Kits déploiement${infoDep ? ` (${infoDep})` : ''}`)));
-  if (sous === 'deploiement') pageDeploiements(corps); else pageKitsVente(corps);
+    el('button', { class: sous === 'vente' ? 'actif' : '', onclick: () => choisir('vente') }, `Départs clients${info(prevus(true) + tous('kits').filter(k => !k.pret).length)}`),
+    el('button', { class: sous === 'deploiement' ? 'actif' : '', onclick: () => choisir('deploiement') }, `Départs employés${info(prevus(false))}`)));
+  if (sous === 'deploiement') pageDeploiements(corps); else pageDepartsClients(corps);
 }
 
+/** Les départs clients (09/12) : comme les départs employés, avec un client (libellé libre) à la place des employés. */
+function pageDepartsClients(corps) {
+  const deps = tous('deploiements').filter(estClientDep);
+  const prevus = deps.filter(d => d.statut === 'prevu').sort((a, b) => (a.pour_le || '').localeCompare(b.pour_le || ''));
+  corps.append(el('button', { class: 'principal', style: 'margin:0 0 6px;width:100%', onclick: () => editeurDepart(null, { client: true }) }, '+ Nouveau départ client'));
+  corps.append(el('button', { class: 'second', style: 'margin:0 0 6px;width:100%', onclick: () => editeurRetour({ client: true }) }, '↩ Retour client'));
+  if (prevus.length) {
+    corps.append(el('div', { class: 'titre-section' }, `Prévus (${prevus.length})`));
+    prevus.forEach(d => corps.append(carteDep(d)));
+  }
+  historiqueDeps(corps, deps, true);
+  pageKitsVente(corps);
+}
+
+/** Les anciens kits vente (avant le 09/12), seulement s'il en reste. */
 function pageKitsVente(corps) {
   const att = kitsActifs().filter(k => !k.pret).sort((a, b) => (a.cree_le || '').localeCompare(b.cree_le || ''));
   const prets = kitsActifs().filter(k => k.pret).sort((a, b) => (b.pret_le || '').localeCompare(a.pret_le || ''));
-  corps.append(el('button', { class: 'principal', style: 'margin:0 0 6px', onclick: () => editeurKit(null) }, '+ Nouveau kit'));
-  corps.append(el('div', { class: 'titre-section' }, `À préparer (${att.length})`));
-  if (!att.length) corps.append(el('p', { class: 'aide' }, 'Aucun kit en attente.'));
-  att.forEach(k => corps.append(carteKit(k)));
-  const d = el('details', { class: 'dossier', style: 'margin-top:16px' }, el('summary', {}, `Prêts · archivés (${prets.length})`));
-  prets.forEach(k => d.append(el('div', { style: 'padding:0 10px 4px' }, carteKit(k))));
-  corps.append(d);
+  if (att.length) {
+    corps.append(el('div', { class: 'titre-section' }, `Anciens kits vente à préparer (${att.length})`));
+    att.forEach(k => corps.append(carteKit(k)));
+  }
+  if (prets.length) {
+    const d = el('details', { class: 'dossier', style: 'margin-top:16px' }, el('summary', {}, `Anciens kits vente prêts (${prets.length})`));
+    prets.forEach(k => d.append(el('div', { style: 'padding:0 10px 4px' }, carteKit(k))));
+    corps.append(d);
+  }
 }
 
 function carteKit(k) {
@@ -2107,8 +2126,31 @@ function carteKit(k) {
  * plusieurs noms remplace « Partis », « Rentrés » et « Par employé ».
  */
 const DEPOT = 'Dépôt';
+/**
+ * Départs clients (09/12) : la même ligne de la table, avec `client` (libellé libre) à la place des employés. Sur les
+ * articles, le mouvement ne porte que « Client » (comme les kits vente : le nom du client reste dans le départ).
+ */
+const CLIENT = 'Client';
+const clientDep = d => (d && d.client && String(d.client).trim()) || null;
+const estClientDep = d => !!clientDep(d);
+const quiMvtDep = d => estClientDep(d) ? CLIENT : ((d.employes || []).join(' + ') || null);
+/** Les clients déjà tapés, du plus récent au plus ancien (pour les proposer). */
+function clientsConnus() {
+  const vus = new Set(), res = [];
+  tous('deploiements').filter(estClientDep).sort((a, b) => (b.depart_le || b.cree_le || '').localeCompare(a.depart_le || a.cree_le || ''))
+    .forEach(d => { const c = clientDep(d); if (!vus.has(c.toLowerCase())) { vus.add(c.toLowerCase()); res.push(c); } });
+  return res;
+}
+/** La case du client, et les clients déjà tapés en boutons (pas de liste de clients, Sanji 11/11). */
+function blocClient(brouillon, dessiner) {
+  return el('div', {}, el('input', { type: 'text', value: brouillon.client, placeholder: 'nom du client', oninput: e => { brouillon.client = e.target.value; } }),
+    el('div', { class: 'puces', style: 'flex-wrap:wrap' }, clientsConnus().slice(0, 9).map(c =>
+      el('button', { class: brouillon.client.trim().toLowerCase() === c.toLowerCase() ? 'actif' : '', onclick: () => { brouillon.client = c; dessiner(); } }, c))));
+}
 function nomDep(d) {
-  const qui = d.statut === 'rendu' ? 'Retour' + ((d.employes || []).length ? ` par ${d.employes.join(' + ')}` : '')
+  const c = clientDep(d);
+  const qui = c ? (d.statut === 'rendu' ? `Retour de ${c}` : c)
+    : d.statut === 'rendu' ? 'Retour' + ((d.employes || []).length ? ` par ${d.employes.join(' + ')}` : '')
     : d.interne ? 'Usage au dépôt' : ((d.employes || []).join(' + ') || '?');
   return qui + (d.motif ? ` · ${d.motif}` : '');
 }
@@ -2132,7 +2174,7 @@ function aujourdhui() { const d = new Date(), p = x => String(x).padStart(2, '0'
 function jourDate(s) { if (!s) return '?'; const [, m, j] = String(s).slice(0, 10).split('-'); return `${j}/${m}`; }
 
 function pageDeploiements(corps) {
-  const deps = tous('deploiements');
+  const deps = tous('deploiements').filter(d => !estClientDep(d));
   // Sanji : « avec date pour les kits déploiement, modifiable, si le patron crée le kit » : un départ peut être PRÉVU
   const prevus = deps.filter(d => d.statut === 'prevu').sort((a, b) => (a.pour_le || '').localeCompare(b.pour_le || ''));
   corps.append(el('button', { class: 'principal', style: 'margin:0 0 6px;width:100%', onclick: () => editeurDepart(null, {}) }, '+ Nouveau départ'));
@@ -2150,19 +2192,21 @@ function pageDeploiements(corps) {
  * L'historique (Sanji, 27/11) : sorties, usages au dépôt et retours mêlés, du plus récent au plus ancien. Le filtre prend
  * un ou plusieurs noms : on voit tout ce où l'un d'eux apparaît, seul ou en duo (« les duos peuvent varier »).
  */
-function historiqueDeps(corps, deps) {
+function historiqueDeps(corps, deps, clients) {
   const tout = deps.filter(d => d.statut !== 'prevu').sort((a, b) => (b.depart_le || '').localeCompare(a.depart_le || ''));
   corps.append(el('div', { class: 'titre-section' }, 'Historique : sorties et retours'));
-  const noms = [...new Set(tout.flatMap(d => d.employes || []))].filter(n => n !== DEPOT).sort(triFr);
-  etat.filtreDep = (etat.filtreDep || []).filter(n => noms.includes(n));
+  const nomsDe = d => clients ? [clientDep(d)].filter(Boolean) : (d.employes || []);
+  const cle = clients ? 'filtreDepClients' : 'filtreDep';       // un filtre par liste
+  const noms = [...new Set(tout.flatMap(nomsDe))].filter(n => n !== DEPOT).sort(triFr);
+  const filtre = etat[cle] = (etat[cle] || []).filter(n => noms.includes(n));
   if (noms.length) {
     corps.append(el('div', { class: 'puces', style: 'flex-wrap:wrap' }, noms.map(n => el('button', {
-      class: etat.filtreDep.includes(n) ? 'actif' : '',
-      onclick: () => { etat.filtreDep = etat.filtreDep.includes(n) ? etat.filtreDep.filter(x => x !== n) : [...etat.filtreDep, n]; principal('kits'); } }, n))));
-    corps.append(el('p', { class: 'aide' }, etat.filtreDep.length ? `Tout ce où ${etat.filtreDep.join(' ou ')} apparaît · touche un nom pour l'enlever.`
+      class: filtre.includes(n) ? 'actif' : '',
+      onclick: () => { etat[cle] = filtre.includes(n) ? filtre.filter(x => x !== n) : [...filtre, n]; principal('kits'); } }, n))));
+    corps.append(el('p', { class: 'aide' }, filtre.length ? `Tout ce où ${filtre.join(' ou ')} apparaît · touche un nom pour l'enlever.`
       : 'Touche un ou plusieurs noms pour ne voir qu\'eux.'));
   }
-  const choisis = tout.filter(d => !etat.filtreDep.length || (d.employes || []).some(n => etat.filtreDep.includes(n)));
+  const choisis = tout.filter(d => !filtre.length || nomsDe(d).some(n => filtre.includes(n)));
   if (!choisis.length) { corps.append(el('p', { class: 'aide' }, tout.length ? 'Rien pour ces noms.' : 'Rien pour l\'instant.')); return; }
   const montres = etat.toutDep ? choisis : choisis.slice(0, 40);
   montres.forEach(d => corps.append(entreeHisto(d)));
@@ -2173,8 +2217,9 @@ function historiqueDeps(corps, deps) {
 /** Une ligne de l'historique : la date, sortie ou retour, qui, et ce qui est sorti ou revenu. */
 function entreeHisto(d) {
   const rendu = d.statut === 'rendu';
-  const qui = (d.employes || []).join(' + ');
-  const titre = rendu ? `↩ Retour${qui ? ' par ' + qui : ' (qui ? non précisé)'}` : d.interne ? 'Usage au dépôt' : `→ Sorti pour ${qui || '?'}`;
+  const qui = clientDep(d) || (d.employes || []).join(' + ');
+  const titre = rendu && estClientDep(d) ? `↩ Retour de ${qui}` : rendu ? `↩ Retour${qui ? ' par ' + qui : ' (qui ? non précisé)'}`
+    : d.interne ? 'Usage au dépôt' : `→ Sorti pour ${qui || '?'}`;
   const details = rendu ? (d.retour || []).filter(Boolean).map(texteRetourLigne)
     : (d.preleve || []).map(p => { const o = trouver(p.t, p.id); return `${textePris(p, o)} · ${o ? (o.nom_court || o.nom || o.ref) : p.id}`; });
   return el('div', { class: 'carte', style: 'cursor:pointer;display:block', onclick: () => fenetreDep(d) },
@@ -2202,7 +2247,7 @@ function carteDep(d) {
     : `rentré le ${jourHeure(d.retour_le)}${d.retour_par ? ' (noté par ' + d.retour_par + ')' : ''}`;
   // Sanji : « possibilité de cocher prêt comme pour les kits client » : vide = prévu, cochée = parti
   const coche = d.statut === 'rentre' ? el('div', { class: 'coche' }, '✓')
-    : el('input', { type: 'checkbox', class: 'coche-dep', checked: d.statut === 'parti', title: prevu ? 'Cocher : ils partent' : 'Décocher : il repasse prévu',
+    : el('input', { type: 'checkbox', class: 'coche-dep', checked: d.statut === 'parti', title: prevu ? (estClientDep(d) ? 'Cocher : il part' : 'Cocher : ils partent') : 'Décocher : il repasse prévu',
         onclick: ev => { ev.stopPropagation(); ev.preventDefault(); basculerDep(d); } });
   return el('div', { class: 'carte kit', style: 'cursor:pointer', onclick: () => prevu ? editeurDepart(d, {}) : fenetreDep(d) },
     coche,
@@ -2222,9 +2267,9 @@ async function basculerDep(d0) {
     if (d.statut === 'prevu') {
       const lignes = d.lignes || [];
       if (!lignes.length) { alert('Ce départ est vide : ouvre-le pour ajouter des articles.'); return; }
-      if (!(d.employes || []).length) { alert('Personne n\'est choisi : ouvre-le pour dire qui part.'); return; }
+      if (!estClientDep(d) && !(d.employes || []).length) { alert('Personne n\'est choisi : ouvre-le pour dire qui part.'); return; }
       const resume = lignes.map(l => { const o = trouver(l.t, l.id); return `• ${nombreJoli(num(l.n) ?? 1)} ${uniteLigne(l.t, o, l.u)} · ${o ? (o.nom_court || o.nom) : l.id}`; }).join('\n');
-      if (!(await confirmer(`« ${nomDep(d)} » est prêt ? Ils partent, le stock baisse de :\n${resume}`))) return;
+      if (!(await confirmer(`« ${nomDep(d)} » est prêt ? ${estClientDep(d) ? 'Il part' : 'Ils partent'}, le stock baisse de :\n${resume}`))) return;
       if (await partirPrevu(d)) principal('kits');
     } else if (d.statut === 'parti') {
       if (!(await confirmer(`« ${nomDep(d)} » n'est plus parti ? Ce qu'il avait pris revient en stock, et il repasse en « prévu ».\n(Pour un vrai retour, avec ce qui a été utilisé : ouvre-le, puis « Retour ».)`))) return;
@@ -2243,7 +2288,7 @@ async function partirPrevu(d0) {
   const manques = calculerManques(lignes);
   if (manques.length && !(await confirmer(`Il en manque :\n${manques.join('\n')}\n\nOn prend ce qu'il y a, et ces articles passent en « À signaler » rouge vif. Continuer ?`))) return false;
   const quand = new Date().toISOString();
-  const { lot, preleve } = mouvementsDepart(d.id, (d.employes || []).join(' + '), d.motif || null, lignes, quand);
+  const { lot, preleve } = mouvementsDepart(d.id, quiMvtDep(d), d.motif || null, lignes, quand);
   lot.push({ table: 'deploiements', id: d.id, champs: { statut: 'parti', preleve, depart_le: quand, depart_par: etat.identifiant } });
   await ecrireLot(lot);
   return true;
@@ -2273,8 +2318,8 @@ function fenetreDep(d0) {
       rentre && !d.interne ? `rentré le ${jourHeure(d.retour_le)}${d.retour_par ? ' (noté par ' + d.retour_par + ')' : ''}` : null,
     ].filter(Boolean).join(' · ')),
     lignes.length ? lignes : el('p', { class: 'aide' }, 'Rien n\'est parti.'),
-    rentre ? null : el('p', { class: 'aide' }, 'Ce qui revient se note avec « ↩ Retour », en haut de la page, sans lien avec ce départ.'),
-    rentre ? null : el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: () => editeurDepart(d, { ajout: true }) }, '+ Ils prennent encore…'),
+    rentre ? null : el('p', { class: 'aide' }, `Ce qui revient se note avec « ↩ Retour${estClientDep(d) ? ' client' : ''} », en haut de la page, sans lien avec ce départ.`),
+    rentre ? null : el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: () => editeurDepart(d, { ajout: true }) }, estClientDep(d) ? '+ Il prend encore…' : '+ Ils prennent encore…'),
     rentre ? null : el('button', { class: 'second danger', style: 'width:100%;margin-top:8px', onclick: async ev => {
       if (!(await confirmer('Supprimer ce départ (erreur de saisie) ? Tout ce qu\'il avait pris revient dans le stock.'))) return;
       const b = ev.currentTarget; b.disabled = true;
@@ -2307,15 +2352,17 @@ function editeurDepart(dExistant, options) {
   const ajout = !!opt.ajout;
   const prevu = !!dExistant && !ajout && dExistant.statut === 'prevu';
   const d0 = prevu ? (trouver('deploiements', dExistant.id) || dExistant) : null;
+  // Départ client (09/12) : un client (libellé libre) à la place des employés
+  const pourClient = ajout ? estClientDep(dExistant) : prevu ? estClientDep(d0) : !!opt.client && !interne;
   const brouillon = prevu
-    ? { employes: [...(d0.employes || [])], motif: d0.motif || '', pourLe: d0.pour_le || aujourdhui(), lignes: (d0.lignes || []).map(l => ({ ...l })) }
-    : { employes: interne ? [DEPOT] : [], motif: '', pourLe: aujourdhui(), lignes: [] };
+    ? { employes: [...(d0.employes || [])], client: clientDep(d0) || '', motif: d0.motif || '', pourLe: d0.pour_le || aujourdhui(), lignes: (d0.lignes || []).map(l => ({ ...l })) }
+    : { employes: interne ? [DEPOT] : [], client: '', motif: '', pourLe: aujourdhui(), lignes: [] };
   const zone = el('div');
   const msg = el('p', { class: 'erreur' });
   function dessiner() {
     vider(zone);
     let blocQui = null;
-    if (!ajout && !interne) {
+    if (!ajout && !interne && !pourClient) {
       const noms = [...new Set([...employesDuCarnet(), ...brouillon.employes])];
       blocQui = el('div', { class: 'puces', style: 'flex-wrap:wrap' },
         noms.map(nm => el('button', { class: brouillon.employes.includes(nm) ? 'actif' : '', onclick: () => {
@@ -2332,7 +2379,8 @@ function editeurDepart(dExistant, options) {
           dessiner();
         } }, '+ Autre…'));
     }
-    const motif = el('input', { type: 'text', value: brouillon.motif, placeholder: interne ? 'ex. réparation, gabarit, essai…' : 'chantier, client… (facultatif)',
+    const motif = el('input', { type: 'text', value: brouillon.motif,
+      placeholder: interne ? 'ex. réparation, gabarit, essai…' : pourClient ? 'adresse, chantier, remarque… (facultatif)' : 'chantier, client… (facultatif)',
       oninput: e => { brouillon.motif = e.target.value; } });
     const panier = el('div');
     if (!brouillon.lignes.length) panier.append(el('p', { class: 'aide' }, 'Rien pour l\'instant : ajoute, scanne, ou passe à la douchette.'));
@@ -2354,11 +2402,13 @@ function editeurDepart(dExistant, options) {
     });
     const date = el('input', { type: 'date', value: brouillon.pourLe, oninput: e => { brouillon.pourLe = e.target.value; } });
     ajouterA(zone,
-      el('h2', {}, ajout ? `${nomDep(dExistant)} : ils prennent encore` : interne ? 'Usage au dépôt' : prevu ? 'Départ prévu' : 'Nouveau départ'),
-      prevu ? el('p', { class: 'aide' }, `Prévu${d0.cree_par ? ' par ' + d0.cree_par : ''} : le stock n'a pas encore bougé. Modifie-le, puis « Départ maintenant » quand ils partent.`) : null,
+      el('h2', {}, ajout ? `${nomDep(dExistant)} : ${pourClient ? 'il prend encore' : 'ils prennent encore'}` : interne ? 'Usage au dépôt'
+        : prevu ? (pourClient ? 'Départ client prévu' : 'Départ prévu') : (pourClient ? 'Nouveau départ client' : 'Nouveau départ')),
+      prevu ? el('p', { class: 'aide' }, `Prévu${d0.cree_par ? ' par ' + d0.cree_par : ''} : le stock n'a pas encore bougé. Modifie-le, puis « Départ maintenant » quand ${pourClient ? 'il part' : 'ils partent'}.`) : null,
       interne ? el('p', { class: 'aide' }, 'Ce que le dépôt utilise lui-même (feuilles de zinc…) : rien ne revient ; on note combien et pourquoi.') : null,
       blocQui ? [el('label', {}, 'Qui part ? (un ou plusieurs)'), blocQui] : null,
-      ajout ? null : [el('label', {}, interne ? 'Pourquoi ?' : 'Chantier / motif'), motif],
+      !ajout && pourClient ? [el('label', {}, 'Client'), blocClient(brouillon, dessiner)] : null,
+      ajout ? null : [el('label', {}, interne ? 'Pourquoi ?' : pourClient ? 'Chantier / note' : 'Chantier / motif'), motif],
       ajout || interne ? null : [el('label', {}, 'Pour le'), date],
       el('label', {}, `Ce qui part (${brouillon.lignes.length})`), panier,
       el('div', { class: 'rangee', style: 'margin-top:10px' },
@@ -2384,7 +2434,10 @@ function editeurDepart(dExistant, options) {
   async function valider(b, partir) {
     msg.textContent = '';
     if (!brouillon.lignes.length) { msg.textContent = 'Ajoute au moins un article.'; return; }
-    if (!ajout && !interne && !brouillon.employes.length) { msg.textContent = 'Choisis qui part.'; return; }
+    if (!ajout && pourClient && !brouillon.client.trim()) { msg.textContent = 'Écris le nom du client.'; return; }
+    if (!ajout && !interne && !pourClient && !brouillon.employes.length) { msg.textContent = 'Choisis qui part.'; return; }
+    const client = pourClient ? (ajout ? clientDep(dExistant) : brouillon.client.trim().slice(0, 80)) : null;
+    const page = pourClient ? 'vente' : 'deploiement';
     if (interne && !brouillon.motif.trim()) { msg.textContent = 'Écris pourquoi (ex. réparation…).'; return; }
     const lignesJson = brouillon.lignes.map(l => ({ t: l.t, id: l.id, n: num(l.n) ?? 1, ...(l.u ? { u: l.u } : {}),
       ...(Array.isArray(l.bobines) && l.bobines.length ? { bobines: l.bobines.map(Number) } : {}) }));
@@ -2393,10 +2446,10 @@ function editeurDepart(dExistant, options) {
       // Prévu : on enregistre seulement (le stock ne bouge pas)
       try {
         await ecrire('deploiements', prevu ? d0.id : nouvelIdDep(), {
-          employes: brouillon.employes, interne: false, motif: brouillon.motif.trim().slice(0, 120) || null,
+          employes: pourClient ? [] : brouillon.employes, client, interne: false, motif: brouillon.motif.trim().slice(0, 120) || null,
           lignes: lignesJson, pour_le: brouillon.pourLe || null,
           ...(prevu ? {} : { statut: 'prevu', preleve: [], cree_par: etat.identifiant, supprime: false }) });
-        fermerFenetre(); ecrireStockage('sd_sous_kits', 'deploiement'); principal('kits');
+        fermerFenetre(); ecrireStockage('sd_sous_kits', page); principal('kits');
       } catch (e) { msg.textContent = e.message; b.disabled = false; }
       return;
     }
@@ -2408,13 +2461,13 @@ function editeurDepart(dExistant, options) {
       }
       const dAvant = ajout || prevu ? (trouver('deploiements', dExistant.id) || dExistant) : null;
       const id = dAvant ? dAvant.id : nouvelIdDep();
-      const employes = ajout ? (dAvant.employes || []) : brouillon.employes;
+      const employes = pourClient ? [] : ajout ? (dAvant.employes || []) : brouillon.employes;
       const motifTexte = ajout ? (dAvant.motif || null) : (brouillon.motif.trim().slice(0, 120) || null);
       const quand = new Date().toISOString();
-      const { lot, preleve } = mouvementsDepart(id, employes.join(' + '), motifTexte, lignesJson, quand);
+      const { lot, preleve } = mouvementsDepart(id, pourClient ? CLIENT : employes.join(' + '), motifTexte, lignesJson, quand);
       const champsDep = ajout
         ? { lignes: [...(dAvant.lignes || []), ...lignesJson], preleve: [...(dAvant.preleve || []), ...preleve] }
-        : { employes, interne, motif: motifTexte, lignes: lignesJson, preleve, statut: interne ? 'rentre' : 'parti',
+        : { employes, client, interne, motif: motifTexte, lignes: lignesJson, preleve, statut: interne ? 'rentre' : 'parti',
             depart_le: quand, depart_par: etat.identifiant, supprime: false,
             pour_le: interne ? aujourdhui() : (brouillon.pourLe || aujourdhui()),
             ...(dAvant ? {} : { cree_par: etat.identifiant }),
@@ -2422,7 +2475,7 @@ function editeurDepart(dExistant, options) {
       lot.push({ table: 'deploiements', id, champs: champsDep });
       await ecrireLot(lot);
       fermerFenetre();
-      ecrireStockage('sd_sous_kits', 'deploiement');
+      ecrireStockage('sd_sous_kits', page);
       principal('kits');
     } catch (e) { msg.textContent = e.message; b.disabled = false; }
   }
@@ -2566,7 +2619,7 @@ function fenetreRetour(d0) {
 async function appliquerRetour(d0, valeurs, supprimer, remettrePrevu) {
   await chargerTout();
   const d = trouver('deploiements', d0.id) || d0;
-  const qui = (d.employes || []).join(' + ') || null;
+  const qui = quiMvtDep(d);
   const quand = new Date().toISOString();
   const parArticle = new Map();
   const retour = [];
@@ -2629,8 +2682,9 @@ function ajouterAuRetour(b, t, o, redessiner) {
   redessiner();
 }
 
-function editeurRetour() {
-  const brouillon = { qui: [], note: '', lignes: [] };
+function editeurRetour(options) {
+  const pourClient = !!(options && options.client);       // ↩ Retour client (09/12) : le client à la place des employés
+  const brouillon = { qui: [], client: '', pourClient, note: '', lignes: [] };
   const zone = el('div');
   const msg = el('p', { class: 'erreur' });
   const vide = l => !(l.n > 0 || l.cartons > 0 || l.unites > 0 || l.bobines.length);
@@ -2677,9 +2731,9 @@ function editeurRetour() {
           boutonSupprimer('Enlever cette ligne', () => { brouillon.lignes.splice(i, 1); dessiner(); })), corps));
     });
     ajouterA(zone,
-      el('h2', {}, '↩ Retour au dépôt'),
-      el('p', { class: 'aide' }, 'Quelqu\'un rapporte du matériel : le stock remonte. Sans lien avec un départ.'),
-      el('label', {}, 'Qui le rapporte ? (facultatif)'), blocQui,
+      el('h2', {}, pourClient ? '↩ Retour client' : '↩ Retour au dépôt'),
+      el('p', { class: 'aide' }, `${pourClient ? 'Un client' : 'Quelqu\'un'} rapporte du matériel : le stock remonte. Sans lien avec un départ.`),
+      pourClient ? [el('label', {}, 'Quel client ?'), blocClient(brouillon, dessiner)] : [el('label', {}, 'Qui le rapporte ? (facultatif)'), blocQui],
       el('label', {}, 'Chantier / note (facultatif)'), note,
       el('label', {}, `Ce qui revient (${brouillon.lignes.length})`), panier,
       el('div', { class: 'rangee', style: 'margin-top:10px' },
@@ -2692,9 +2746,10 @@ function editeurRetour() {
       msg,
       el('button', { class: 'principal', onclick: async ev => {
         msg.textContent = '';
+        if (pourClient && !brouillon.client.trim()) { msg.textContent = 'Écris le nom du client.'; return; }
         if (brouillon.lignes.every(vide)) { msg.textContent = 'Ajoute au moins un article, avec une quantité.'; return; }
         const b = ev.currentTarget; b.disabled = true;
-        try { await appliquerRendu(brouillon); fermerFenetre(); ecrireStockage('sd_sous_kits', 'deploiement'); principal('kits'); }
+        try { await appliquerRendu(brouillon); fermerFenetre(); ecrireStockage('sd_sous_kits', pourClient ? 'vente' : 'deploiement'); principal('kits'); }
         catch (e) { msg.textContent = e.message; b.disabled = false; }
       } }, 'Enregistrer le retour (le stock remonte)'),
       el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: fermerFenetre }, 'Annuler'));
@@ -2714,7 +2769,7 @@ function mvtRendu(id, qui, quand, note) {
 async function appliquerRendu(b) {
   await chargerTout();                              // le stock frais, juste avant d'y toucher
   const id = nouvelIdRetour();
-  const qui = b.qui.join(' + ') || null;
+  const qui = b.pourClient ? CLIENT : (b.qui.join(' + ') || null);
   const note = b.note.trim().slice(0, 120) || null;
   const quand = new Date().toISOString();
   const lot = [], retour = [];
@@ -2747,7 +2802,8 @@ async function appliquerRendu(b) {
     champs.mouvement = mvt;
     lot.push({ table: l.t, id: o.id, champs });
   });
-  lot.push({ table: 'deploiements', id, champs: { statut: 'rendu', employes: b.qui, interne: false, motif: note, lignes: retour, preleve: [], retour,
+  lot.push({ table: 'deploiements', id, champs: { statut: 'rendu', employes: b.pourClient ? [] : b.qui,
+    client: b.pourClient ? b.client.trim().slice(0, 80) : null, interne: false, motif: note, lignes: retour, preleve: [], retour,
     depart_le: quand, depart_par: etat.identifiant, cree_par: etat.identifiant, pour_le: aujourdhui(), supprime: false } });
   await ecrireLot(lot);
 }
@@ -2770,7 +2826,7 @@ function fenetreRendu(d) {
 async function supprimerRendu(d0) {
   await chargerTout();
   const d = trouver('deploiements', d0.id) || d0;
-  const qui = (d.employes || []).join(' + ') || null;
+  const qui = quiMvtDep(d);
   const quand = d.depart_le || new Date().toISOString();
   const lot = [];
   (d.retour || []).filter(Boolean).forEach(r => {
