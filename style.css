@@ -360,3 +360,19 @@ button.graph-ligne-article:hover strong { color: var(--accent); text-decoration:
 .graph-table th { position: sticky; top: 0; background: var(--carte); color: var(--gris); font-size: 12px; }
 .graph-table td.nb { text-align: right; font-variant-numeric: tabular-nums; }
 .graph-table td.col-nom { white-space: normal; min-width: 140px; }
+
+/* Bobines et descentes en grille, comme l'Excel du patron (Sanji, 09/12) */
+.grille-cadre { overflow-x: auto; padding: 6px 8px 10px; border-top: 1px solid var(--ligne); }
+.grille-stock { border-collapse: separate; border-spacing: 3px; width: 100%; table-layout: fixed; }
+.grille-stock thead th { background: var(--accent); color: var(--sur-accent); font-size: 14px; padding: 6px 2px; border-radius: 6px; }
+.grille-stock thead th:first-child { background: transparent; }
+.grille-stock thead th .ep { font-size: 11px; font-weight: 400; opacity: .85; }
+.grille-stock th.couleur { text-align: left; font-size: 13px; padding: 4px 6px; background: var(--carte); border: 1px solid var(--ligne); border-radius: 6px; width: 18%; }
+.grille-stock td { text-align: center; padding: 6px 2px; border-radius: 6px; vertical-align: middle; }
+.grille-stock td.case { background: var(--carte); border: 1px solid var(--ligne); cursor: pointer; }
+.grille-stock td.case:hover { border-color: var(--accent); }
+.grille-stock td.vide { background: var(--fond); }
+.grille-stock td b { font-size: 14px; }
+.grille-stock td .petit { font-size: 11px; color: var(--gris); }
+.grille-stock td.p-SIGNALER .petit, .grille-stock td.p-VUE .petit { color: inherit; }
+.grille-stock td.p-MANQUE .petit { color: #FFFFFF; }

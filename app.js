@@ -258,6 +258,16 @@ function sortirVrac(cartons, tuyaux, parCarton, n) {
   return { cartons: cartons - ouverts, tuyaux: vrac - s, sorti: s, ouverts };
 }
 /**
+ * Des descentes qui rentrent à l'unité (retour, départ supprimé ou repassé prévu) : dès que le vrac fait un carton plein,
+ * il repasse en carton (Sanji, 09/12 : « ça ne mettait pas à jour les cartons de descentes en fonction de ce qui était
+ * transvasable »). Le comptage, lui, garde ce qu'on tape. Même règle que l'appli (Regles.rentrerVrac).
+ */
+function rentrerVrac(cartons, tuyaux, parCarton) {
+  const pc = parCarton > 1 ? parCarton : null;
+  const refaits = pc ? Math.floor(tuyaux / pc + 1e-9) : 0;
+  return refaits > 0 ? { cartons: cartons + refaits, tuyaux: tuyaux - refaits * pc, refaits } : { cartons, tuyaux, refaits: 0 };
+}
+/**
  * Un accessoire compté à l'unité avec la contenance d'un carton (Sanji, 08/12 : les silicones « en carton et unité »,
  * 1 carton = 24) : la quantité est le total d'unités, lue et tapée en cartons + unités (comme dans l'appli 0.14.7).
  */
@@ -346,17 +356,19 @@ function mouvementTexte(m) {
   if (m.defait) return 'Annulé : ' + mouvementTexte({ ...m, defait: false });
   // Un départ modifié après coup dans l'appli (0.13.5) : la différence, en départ ou en retour
   if (m.correction) return mouvementTexte({ ...m, correction: false }) + ' (départ modifié)';
+  // Le vrac qui fait un carton plein repasse en carton (09/12)
+  const ref = num(m.cartons_refaits) > 0 ? ` (${nombreJoli(num(m.cartons_refaits))} carton${num(m.cartons_refaits) > 1 ? 's' : ''} refait${num(m.cartons_refaits) > 1 ? 's' : ''})` : '';
   // Un retour séparé (27/11) : quelqu'un rapporte du matériel, sans lien avec un départ
   if (m.rendu) {
     const quiR = m.ouvrier ? ` (${m.ouvrier})` : '';
     return 'Retour : ' + (Array.isArray(m.bobines) ? `${m.bobines.length} bobine(s) (${m.bobines.map(x => nombreJoli(Number(x))).join(' + ')} ml)`
-      : `+${nombreJoli(num(m.n))}${m.unite ? ' ' + m.unite : ''}`) + quiR;
+      : `+${nombreJoli(num(m.n))}${m.unite ? ' ' + m.unite : ''}`) + quiR + ref;
   }
   const qui = m.ouvrier ? ` (${m.ouvrier})` : '';
   const unite = m.unite ? ' ' + m.unite : '';
   const n = nombreJoli(num(m.n)), mm = nombreJoli(num(m.m));
   const ouv = num(m.cartons_ouverts) > 0 ? ` (${nombreJoli(num(m.cartons_ouverts))} carton${num(m.cartons_ouverts) > 1 ? 's' : ''} ouvert${num(m.cartons_ouverts) > 1 ? 's' : ''})` : '';
-  return mouvementBrut(m, qui, unite, n, mm) + ouv;
+  return mouvementBrut(m, qui, unite, n, mm) + ouv + ref;
 }
 function mouvementBrut(m, qui, unite, n, mm) {
   switch (m.type) {
@@ -1201,7 +1213,11 @@ function pageStock(corps) {
     const d = el('details', { class: 'dossier', open: toutOuvrir() || etat.ouverts.has(cle), ontoggle: () => d.open ? etat.ouverts.add(cle) : etat.ouverts.delete(cle) },
       el('summary', {}, `${z.id} · ${z.libelle || ''}`, el('span', { class: 'compte' + (nAlerte ? ' alerte' : '') }, nAlerte ? `${nAlerte} à signaler` : `${articles.length} article${articles.length > 1 ? 's' : ''}`)));
     if (n.enfants.length) d.append(...sous);
-    else articles.forEach(x => d.append(...ligneArticle(x.t, x.o)));
+    else {
+      // Sanji, 09/12 : bobines et descentes en grille, comme l'Excel du patron ; les autres articles en lignes
+      articles.filter(x => x.t === 'accessoires').forEach(x => d.append(...ligneArticle(x.t, x.o)));
+      ['bobines', 'descentes'].forEach(t => { const l = articles.filter(x => x.t === t); if (l.length) d.append(...grilleArticles(t, l)); });
+    }
     return { vue: d, articles };
   }
   function dessiner() {
@@ -1266,6 +1282,60 @@ function pageStock(corps) {
   corps.append(outils, champ, puces, filtresZone, liste);
   if (etat.selection && affichageStock() === 'tableau') { corps.classList.add('avec-barre'); corps.append(barreLot()); }
   else etat.majBarreLot = null;
+}
+
+/**
+ * Sanji, 09/12 : « ce rangement [l'Excel du patron] beaucoup plus efficace visuellement que les sous-menus ». Bobines ou
+ * descentes d'un rayon en grille : une ligne par couleur, une colonne par largeur (bobines) ou par taille (descentes).
+ * Dans la case : bobines, les mètres, le nombre de bobines et la longueur de chacune ; descentes, cartons + unité et le
+ * total. Toucher une case ouvre la fiche ; une case à signaler est en couleur ; « — » : rien en stock ; case vide :
+ * l'article n'existe pas. Un article sans largeur ou sans couleur reste en ligne, dessous. Même règle que l'appli (Pages.kt).
+ */
+function grilleArticles(t, liste) {
+  const dedans = liste.filter(x => x.o.groupe && x.o.couleur);
+  const blocs = [];
+  if (dedans.length) {
+    const groupes = [...new Map(dedans.map(x => [x.o.groupe, num(x.o.g_ordre) ?? 99]))].sort((a, b) => a[1] - b[1]).map(e => e[0]);
+    const reference = t === 'bobines' ? (groupes.find(g => g.startsWith('380')) || groupes[0]) : groupes[0];
+    const ordre = (a, b) => (num(a.o.ordre) ?? 1e9) - (num(b.o.ordre) ?? 1e9);
+    const couleursDepot = [...new Set([...dedans.filter(x => x.o.groupe === reference).sort(ordre),
+      ...[...dedans].sort((a, b) => (num(a.o.g_ordre) ?? 99) - (num(b.o.g_ordre) ?? 99) || ordre(a, b))].map(x => x.o.couleur))];
+    // Puis l'ordre des couleurs de la grille, le même pour les bobines et les descentes (Sanji, 09/12 : « Beige rosé juste
+    // avant le 7035, après le Tornado ») ; une couleur pas dans la liste garde sa place, à la fin
+    // Les bobines (des paires) : l'ancien ordre, Tornado après le 7035 (Sanji : « ancien ordre pour le Tornado des bobines »)
+    const ORDRE = t === 'bobines' ? ['anthracite', 'blanc', 'gris', 'pizarra', 'beige rosé', 'luminoso', 'tornado', 'microcemento']
+      : ['anthracite', 'noir', 'blanc', 'crème', 'gris', 'cuivre', 'pizarra', 'marron', 'tornado', 'beige rosé', 'luminoso', 'microcemento', 'bronze'];
+    const rang = c => { const i = ORDRE.indexOf(((teintesDe(t, { couleur: c })[0]) || '').toLowerCase()); return i >= 0 ? i : 1000 + couleursDepot.indexOf(c); };
+    const couleurs = [...couleursDepot].sort((a, b) => rang(a) - rang(b));
+    const par = new Map(dedans.map(x => [x.o.groupe + '|' + x.o.couleur, x.o]));
+    const epaisseur = g => ({ 300: '7/10', 380: '7/10', 360: '10/10', 400: '10/10' })[(String(g).match(/\d{3}/) || [])[0]];
+    // Sanji, 09/12 : les couleurs longues par leur code (« 7016 / Noir », « 7035 », « 7036 / Bronze »)
+    const codes = { anthracite: '7016', luminoso: '7035', microcemento: '7036' };
+    const nomCouleur = c => { const l = teintesDe(t, { couleur: c }).map(x => codes[x.toLowerCase()] || x); return l.length ? l.join(' / ') : c; };
+    blocs.push(el('div', { class: 'grille-cadre' }, el('table', { class: 'grille-stock' },
+      el('thead', {}, el('tr', {}, el('th', {}, ''), groupes.map(g => el('th', {}, g, t === 'bobines' && epaisseur(g) ? el('div', { class: 'ep' }, epaisseur(g)) : null)))),
+      el('tbody', {}, couleurs.map(c => el('tr', {}, el('th', { class: 'couleur' }, nomCouleur(c)),
+        groupes.map(g => caseGrille(t, par.get(g + '|' + c)))))))));
+  }
+  liste.filter(x => !(x.o.groupe && x.o.couleur)).forEach(x => blocs.push(...ligneArticle(x.t, x.o)));
+  return blocs;
+}
+
+function caseGrille(t, o) {
+  if (!o) return el('td', { class: 'vide' });
+  const s = statut(t, o);
+  let contenu;
+  if (t === 'bobines') {
+    const m = metres(o);
+    contenu = m.length ? [el('b', {}, `${nombreJoli(somme(m))} ml`), el('div', { class: 'petit' }, `${m.length} bob.`),
+      m.length > 1 ? el('div', { class: 'petit' }, m.map(x => nombreJoli(Number(x))).join(' · ')) : null] : [el('b', {}, '—')];
+  } else {
+    const c = num(o.cartons), u = num(o.tuyaux), pc = num(o.par_carton) || 0;
+    const total = (c ?? 0) * pc + (u ?? 0);
+    contenu = c === null && u === null ? [el('b', {}, '?')] : total <= 0 ? [el('b', {}, '—')]
+      : [el('b', {}, [c > 0 ? `${nombreJoli(c)} c` : null, u > 0 ? `${nombreJoli(u)} u` : null].filter(Boolean).join(' + ')), el('div', { class: 'petit' }, `${nombreJoli(total)} desc.`)];
+  }
+  return el('td', { class: 'case' + (enAlerte(s) ? ` p-${s}` : ''), title: o.nom || o.ref, onclick: () => fenetreCompter(t, o, { outils: true }) }, contenu);
 }
 
 // ------------------------------------------------------------------ Stock en tableau (façon Excel)
@@ -1800,8 +1870,12 @@ function editeurStock(t, o) {
   return { type: 'fenetre', ouvrir: () => fenetreCompter(t, o) };
 }
 
-/** Compter depuis le site : bobines (les longueurs), descentes (cartons et tuyaux), « mixte » (cartons fermés et niveau). */
-function fenetreCompter(t, o) {
+/**
+ * Compter depuis le site : bobines (les longueurs), descentes (cartons et tuyaux), « mixte » (cartons fermés et niveau).
+ * options.outils (une case de la grille, Sanji 09/12 : « un clic simple pour les quantités, et une fois dedans
+ * l'engrenage pour modifier ») : à côté du titre, 🕐 l'historique et ⚙︎ modifier l'article, et « Détails » qui s'ouvre.
+ */
+function fenetreCompter(t, o, options) {
   const msg = el('p', { class: 'erreur' });
   const champTexte = (v, indice) => el('input', { type: 'text', inputmode: 'decimal', value: v, placeholder: indice });
   const nb = v => num(v) === null ? '' : nombreJoli(num(v));
@@ -1885,8 +1959,14 @@ function fenetreCompter(t, o) {
       return { quantite: q, niveau: n.value };
     };
   }
+  const outils = options && options.outils;
+  const detail = el('div', { class: 'detail', style: 'border-top:0;padding:4px 10px 10px' });
   ouvrirFenetre(el('div', {},
-    el('h2', {}, `Compter : ${o.nom_court || o.nom || o.ref}`),
+    outils ? el('div', { class: 'rangee', style: 'align-items:center' },
+      el('h2', { class: 'etire', style: 'margin:0' }, `Compter : ${o.nom_court || o.nom || o.ref}`), boutonHorloge(t, o), boutonRoue(t, o))
+      : el('h2', {}, `Compter : ${o.nom_court || o.nom || o.ref}`),
+    outils ? el('details', { class: 'dossier', style: 'margin:8px 0', ontoggle: ev => { if (ev.currentTarget.open) remplirDetail(detail, t, o); } },
+      el('summary', {}, 'Détails', el('span', { class: 'compte' }, `${o.ref || ''} · ${LIBELLES[statut(t, o)] || ""}`)), detail) : null,
     corps, msg,
     el('button', { class: 'principal', onclick: async ev => {
       const b = ev.currentTarget;
@@ -2674,6 +2754,12 @@ async function appliquerRetour(d0, valeurs, supprimer, remettrePrevu) {
     }
     retour.push({ t: p.t, id: p.id, champ: p.champ, n });
   });
+  // Le vrac qui fait un carton plein repasse en carton (09/12)
+  for (const a of parArticle.values()) if (a.t === 'descentes' && 'tuyaux' in a.champs) {
+    const o = trouver(a.t, a.id);
+    const r = rentrerVrac('cartons' in a.champs ? a.champs.cartons : (num(o && o.cartons) ?? 0), a.champs.tuyaux, num(o && o.par_carton));
+    if (r.refaits > 0) { a.champs.tuyaux = r.tuyaux; a.champs.cartons = r.cartons; if (a.champs.mouvement) a.champs.mouvement.cartons_refaits = r.refaits; }
+  }
   const lot = [...parArticle.values()].filter(a => Object.keys(a.champs).length).map(a => ({ table: a.t, id: a.id, champs: a.champs }));
   lot.push({ table: 'deploiements', id: d.id, champs: remettrePrevu
     ? { statut: 'prevu', preleve: [], retour: null, depart_le: null, depart_par: null }
@@ -2804,7 +2890,12 @@ async function appliquerRendu(b) {
       // Jamais comptée : le retour est noté, le stock (inconnu) ne bouge pas (même règle qu'au départ)
       if (num(o.cartons) !== null || num(o.tuyaux) !== null) {
         if (c > 0) champs.cartons = (num(o.cartons) ?? 0) + c;
-        if (u > 0) champs.tuyaux = (num(o.tuyaux) ?? 0) + u;
+        if (u > 0) {
+          // Le vrac qui fait un carton plein repasse en carton (09/12)
+          const r = rentrerVrac((num(o.cartons) ?? 0) + c, (num(o.tuyaux) ?? 0) + u, num(o.par_carton));
+          champs.tuyaux = r.tuyaux;
+          if (r.refaits > 0) { champs.cartons = r.cartons; mvt.cartons_refaits = r.refaits; }
+        }
       }
       retour.push({ t: l.t, id: l.id, cartons: c, tuyaux: u });
     } else {
@@ -2856,7 +2947,11 @@ async function supprimerRendu(d0) {
     } else if (r.t === 'descentes') {
       const c = num(r.cartons) ?? 0, u = num(r.tuyaux) ?? 0;
       if (c > 0 && num(o.cartons) !== null) champs.cartons = Math.max(0, num(o.cartons) - c);
-      if (u > 0 && num(o.tuyaux) !== null) champs.tuyaux = Math.max(0, num(o.tuyaux) - u);
+      // Le vrac rendu a pu repasser en carton (09/12) : s'il n'y en a plus assez en vrac, on rouvre un carton
+      if (u > 0 && (num(o.tuyaux) !== null || num(o.cartons) !== null)) {
+        const s = sortirVrac('cartons' in champs ? champs.cartons : (num(o.cartons) ?? 0), num(o.tuyaux) ?? 0, num(o.par_carton), u);
+        champs.tuyaux = s.tuyaux; champs.cartons = s.cartons;
+      }
       Object.assign(mvt, u === 0 ? { n: c, unite: 'cartons' } : { n: u + c * (num(o.par_carton) || 1), unite: 'descentes' });
     } else {
       const n = num(r.n) ?? 0;
@@ -3240,6 +3335,12 @@ function codeDouchette(code) {
 function ouvrirArticleScanne(code) {
   const x = trouverParCode(code);
   if (!x) { alert(`Code inconnu : ${code}`); return; }
+  ouvrirArticle(x.t, x.o);
+}
+
+/** La fiche d'un article dans une fenêtre (un code scanné, une case de la grille des bobines ou des descentes). */
+function ouvrirArticle(t, o) {
+  const x = { t, o };
   const d = el('div', { class: 'detail', style: 'border-top:0;padding:4px 0' });
   remplirDetail(d, x.t, x.o);
   ouvrirFenetre(el('div', {},
