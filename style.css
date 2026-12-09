@@ -376,3 +376,5 @@ button.graph-ligne-article:hover strong { color: var(--accent); text-decoration:
 .grille-stock td .petit { font-size: 11px; color: var(--gris); }
 .grille-stock td.p-SIGNALER .petit, .grille-stock td.p-VUE .petit { color: inherit; }
 .grille-stock td.p-MANQUE .petit { color: #FFFFFF; }
+.grille-stock td.hors { background: var(--fond); border: 1px dashed var(--ligne); cursor: pointer; }
+.grille-stock td.hors .petit { font-size: 10px; color: var(--gris); }

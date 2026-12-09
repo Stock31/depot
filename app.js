@@ -1216,7 +1216,9 @@ function pageStock(corps) {
     else {
       // Sanji, 09/12 : bobines et descentes en grille, comme l'Excel du patron ; les autres articles en lignes
       articles.filter(x => x.t === 'accessoires').forEach(x => d.append(...ligneArticle(x.t, x.o)));
-      ['bobines', 'descentes'].forEach(t => { const l = articles.filter(x => x.t === t); if (l.length) d.append(...grilleArticles(t, l)); });
+      // (les « Hors stock » du rayon en gris dans la grille, seulement sans recherche ni filtre)
+      const hors = toutOuvrir() ? [] : articlesDuRayon(z.id, true);
+      ['bobines', 'descentes'].forEach(t => { const l = articles.filter(x => x.t === t); if (l.length) d.append(...grilleArticles(t, l, hors.filter(x => x.t === t))); });
     }
     return { vue: d, articles };
   }
@@ -1291,8 +1293,9 @@ function pageStock(corps) {
  * total. Toucher une case ouvre la fiche ; une case à signaler est en couleur ; « — » : rien en stock ; case vide :
  * l'article n'existe pas. Un article sans largeur ou sans couleur reste en ligne, dessous. Même règle que l'appli (Pages.kt).
  */
-function grilleArticles(t, liste) {
-  const dedans = liste.filter(x => x.o.groupe && x.o.couleur);
+function grilleArticles(t, liste, horsStock) {
+  // Sanji, 09/12 : les croisements « Hors stock » restent dans la grille, en gris, pour les remettre vite en cas de besoin
+  const dedans = [...liste, ...(horsStock || []).filter(x => !liste.some(y => y.o.id === x.o.id))].filter(x => x.o.groupe && x.o.couleur);
   const blocs = [];
   if (dedans.length) {
     const groupes = [...new Map(dedans.map(x => [x.o.groupe, num(x.o.g_ordre) ?? 99]))].sort((a, b) => a[1] - b[1]).map(e => e[0]);
@@ -1323,6 +1326,12 @@ function grilleArticles(t, liste) {
 
 function caseGrille(t, o) {
   if (!o) return el('td', { class: 'vide' });
+  // Hors stock : en gris, ni alerte ni routine ; un clic propose de le remettre en stock, puis de le compter
+  if (o.suivi === false) return el('td', { class: 'hors', title: o.nom || o.ref, onclick: async () => {
+    if (!(await confirmer(`« ${o.nom_court || o.nom} » est hors stock. Le remettre en stock ? Il revient dans les alertes et les routines (à compter).`))) return;
+    try { await ecrire(t, o.id, { suivi: true }); (etat.redessinerStock || (() => principal('stock')))(); fenetreCompter(t, trouver(t, o.id) || o, { outils: true }); }
+    catch (e) { alert(e.message); }
+  } }, el('div', { class: 'petit' }, 'hors stock'));
   const s = statut(t, o);
   let contenu;
   if (t === 'bobines') {
