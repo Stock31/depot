@@ -597,7 +597,15 @@ function ecranRappel() {
 // Idées, et appelle-le Stats »
 const ONGLETS = [['stock', 'Stock'], ['signaler', '⚠'], ['kits', 'Kits'], ['carnet', 'Carnet'], ['graphiques', 'Stats'], ['idees', '✎ Idées']];
 
+/** La hauteur de la barre du haut (elle reste collée) : la ligne des dimensions des grilles se colle juste dessous. */
+function majHautEntete() {
+  const h = document.querySelector('header');
+  if (h) document.documentElement.style.setProperty('--haut-entete', h.offsetHeight + 'px');
+}
+window.addEventListener('resize', majHautEntete);
+
 function principal(onglet) {
+  requestAnimationFrame(majHautEntete);
   // Sanji : « quand je clique sur un nom de colonne pour trier, il me redécale tout à gauche » : on garde la place
   // (la page, et le défilement de chaque tableau) quand on redessine le même onglet
   const memeOnglet = etat.onglet === (onglet || 'stock') && !!document.querySelector('main');

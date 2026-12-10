@@ -378,3 +378,9 @@ button.graph-ligne-article:hover strong { color: var(--accent); text-decoration:
 .grille-stock td.p-MANQUE .petit { color: #FFFFFF; }
 .grille-stock td.hors { background: var(--fond); border: 1px dashed var(--ligne); cursor: pointer; }
 .grille-stock td.hors .petit { font-size: 10px; color: var(--gris); }
+/* La ligne des dimensions reste en haut quand on descend dans la grille (Sanji, 10/12) : pas de défilement dans le
+   cadre ni dans le dossier (sinon « sticky » colle au cadre et pas à l'écran), et sous la barre du haut (--haut-entete) */
+.grille-cadre { overflow: visible; }
+details.dossier { overflow: clip; }
+.grille-stock thead th { position: sticky; top: var(--haut-entete, 0px); z-index: 2; }
+.grille-stock thead th:first-child { background: var(--carte); }
