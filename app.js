@@ -223,6 +223,30 @@ const tous = t => (etat.donnees[t] || []).filter(o => !o.supprime);
 function reglage(id) { const r = (etat.donnees.reglages || []).find(x => x.id === id && !x.supprime); return r ? r.valeur : null; }
 /** Poids au mètre d'une bobine (kg ÷ ce nombre = mètres), selon sa largeur (300, 380…) ; null si inconnu (comme l'appli). */
 function coefBobine(o) { const m = /\d{3}/.exec(o.groupe || ''); const c = reglage('coef_bobines'); return m && c && typeof c === 'object' ? num(c[m[0]]) : null; }
+/**
+ * Les touches « Kg » d'une bobine (Sanji, 11/12) : le mandrin, le tube en carton au centre, pèse aussi (un petit : 1 kg).
+ * Réglage « mandrins_bobines » : par largeur, la liste des [libellé, kg] (kg vide = pas encore pesé : pas de touche), et
+ * « sans » : les références où on ne retire rien (le Tornado 360). Un mandrin connu : « Kg mandrin » et « Kg sans » ;
+ * plusieurs : « Kg petit », « Kg grand »… et « Kg sans ». Mètres = (kg − mandrin) ÷ coefficient, au mètre en dessous.
+ * Au clavier (« 150 kg »), la première façon (avec le mandrin). Comme l'appli.
+ */
+function peseesBobine(o) {
+  const coef = coefBobine(o);
+  if (!coef || coef <= 0) return [];
+  const r = reglage('mandrins_bobines'), larg = (/\d{3}/.exec(o.groupe || '') || [])[0];
+  const sans = r && Array.isArray(r.sans) ? r.sans : [];
+  const connues = !r || typeof r !== 'object' || !larg || sans.includes(o.id) || sans.includes(o.ref) ? []
+    : (Array.isArray(r[larg]) ? r[larg] : []).filter(p => Array.isArray(p) && num(p[1]) !== null).map(p => [String(p[0]), num(p[1])]);
+  // Pas d'office (Sanji, 11/12 : « des fois il n'y a plus le mandrin dedans ») : toujours aussi « Kg sans »
+  if (!connues.length) return [{ touche: 'Kg', mandrin: 0, coef }];
+  const sansMandrin = { touche: 'Kg sans', mandrin: 0, coef };
+  if (connues.length === 1) return [{ touche: 'Kg mandrin', mandrin: connues[0][1], coef }, sansMandrin];
+  return [...connues.map(([lib, kg]) => ({ touche: 'Kg ' + lib, mandrin: kg, coef })), sansMandrin];
+}
+function metresPesee(p, kg) { return Math.floor(Math.max(0, kg - p.mandrin) / p.coef + 1e-9); }
+function formulesKg(ps) {
+  return ps.length ? ' (' + ps.map(p => `${p.touche} : mètres = ${p.mandrin > 0 ? `(kg − ${nombreJoli(p.mandrin)})` : 'kg'} ÷ ${nombreJoli(p.coef)}`).join(' ; ') + ')' : '';
+}
 /** Descentes : « descentes » (à l'unité ; le champ du document reste « tuyaux ») ou « cartons » (Sanji, 13/11). */
 function uniteDescente(u) { return (u || 'tuyaux') === 'tuyaux' ? 'descentes' : 'cartons'; }
 function niveaux() {
@@ -328,7 +352,8 @@ function valeurCourte(tab, o) {
   switch (o.mode || 'quantite') {
     case 'niveau': return niv ? niveauLibelle(niv) : null;
     case 'mixte': return (q === null && !niv) ? null : `${q === null ? '?' : nombreJoli(q)} + ${niv ? niveauLibelle(niv) : '?'}`;
-    default: return q === null ? null : enCartonsEtUnites(o) ? texteCartonsEtUnites(q, num(o.par_carton))
+    default: return q === null ? null : longueurUnite(o) ? `${nombreJoli(q * longueurUnite(o))} ml · ${nombreUnites(q, o.unite)}`
+      : enCartonsEtUnites(o) ? texteCartonsEtUnites(q, num(o.par_carton))
       : nombreJoli(q) + (o.unite ? ' ' + o.unite : '');
   }
 }
@@ -346,7 +371,8 @@ function resume(tab, o) {
   switch (o.mode || 'quantite') {
     case 'niveau': return niv ? `Niveau ${niveauLibelle(niv)}` : null;
     case 'mixte': return (q === null && !niv) ? null : `${q === null ? '?' : nombreJoli(q)} fermé(s), ouvert ${niv ? niveauLibelle(niv) : '?'}`;
-    default: return q === null ? null : nombreJoli(q) + (o.unite ? ' ' + o.unite : '') + (enCartonsEtUnites(o) ? ` (${texteCartonsEtUnites(q, num(o.par_carton))})` : '');
+    default: return q === null ? null : longueurUnite(o) ? `${nombreUnites(q, o.unite)} de ${nombreJoli(longueurUnite(o))} m = ${nombreJoli(q * longueurUnite(o))} ml`
+      : nombreJoli(q) + (o.unite ? ' ' + o.unite : '') + (enCartonsEtUnites(o) ? ` (${texteCartonsEtUnites(q, num(o.par_carton))})` : '');
   }
 }
 
@@ -668,7 +694,7 @@ function ligneArticle(t, o, options) {
   const surAjout = options && options.surAjout;
   // Dans le choix d'un article pour un kit, toucher la ligne l'ajoute ; ailleurs, elle déplie le détail
   const action = surAjout ? () => surAjout(t, o) : () => { detail.hidden = !detail.hidden; if (!detail.hidden) remplirDetail(detail, t, o); };
-  const ligne = el('div', { class: 'article', onclick: action },
+  const ligne = el('div', { class: 'article', ...(surAjout ? {} : marqueArticle(t, o)), onclick: action },
     el('div', { class: 'etire' }, el('div', { class: 'nom' }, o.nom_court || o.nom || o.ref), el('div', { class: 'ref' }, o.ref || o.id)),
     el('div', { class: 'valeur' }, el('div', {}, t === 'bobines' ? celluleBobines(o) : (valeurCourte(t, o) || '—')), pastille(s)),
     surAjout ? null : boutonHorloge(t, o),
@@ -1168,7 +1194,7 @@ function libelleFiltre(k, v) {
 function pageStock(corps) {
   const champ = el('input', { type: 'search', placeholder: 'Chercher un article, une réf, une couleur', value: etat.recherche });
   const puces = el('div', { class: 'puces' });
-  const liste = el('div');
+  const liste = el('div', { class: 'liste-stock' });
   const tousArticles = ARTICLES.flatMap(t => tous(t).filter(o => o.suivi !== false).map(o => ({ t, o, s: statut(t, o) })));
   // Sanji, 13/11 : « Pas stocké » (on n'en a pas et on n'en veut pas) : hors du stock et des routines, mais retrouvable ici
   const nPasStockes = ARTICLES.reduce((n, t) => n + tous(t).filter(o => o.suivi === false).length, 0);
@@ -1236,7 +1262,7 @@ function pageStock(corps) {
     const yAvant = window.scrollY;
     dessinerListe();
     [...liste.querySelectorAll('.tableau-cadre')].forEach((c, i) => { if (cadresAvant[i]) { c.scrollLeft = cadresAvant[i][0]; c.scrollTop = cadresAvant[i][1]; } });
-    if (cadresAvant.length) window.scrollTo(0, yAvant);
+    if (cadresAvant.length || planActuel()) window.scrollTo(0, yAvant);
   }
   etat.redessinerStock = dessiner;
   function dessinerListe() {
@@ -1252,7 +1278,9 @@ function pageStock(corps) {
         el('span', { class: 'aide etire' }, `Trié par « ${lib} » ${tri.sens === 1 ? '▲' : '▼'}, et non dans l'ordre du dépôt.`),
         el('button', { class: 'petit', onclick: () => { ecrireStockage('sd_tri', null); dessiner(); } }, '✕ Ordre du dépôt')));
     }
-    for (const e of arbreZones()) {
+    const plan = planActuel();         // par matière ou « Le mien » (vues.js) ; null : par étagère
+    if (plan) rien = dessinerParties(liste, plan, garde, toutOuvrir, dessiner);
+    for (const e of plan ? [] : arbreZones()) {
       if (enTableau) {
         const tab = tableauEntrepot(e, garde, toutOuvrir, dessiner);
         if (!tab) continue;
@@ -1276,7 +1304,7 @@ function pageStock(corps) {
     // Sanji, 12/11 : « … et une autre pour tout voir » : l'historique de tout le stock
     el('button', { class: 'second', title: 'Historique de tout le stock', onclick: fenetreHistoriqueStock }, '🕐 Historique'),
     // Sanji : « en Excel, la roue crantée c'est pour ajouter des colonnes et autres réglages »
-    el('button', { class: 'second', onclick: () => fenetreColonnes(() => principal('stock')) }, affichageStock() === 'tableau' ? '⚙︎ Colonnes' : '⚙︎ Affichage'),
+    el('button', { class: 'second', onclick: () => fenetreColonnes(() => principal('stock')) }, '⚙︎ Affichage'),
     // Sanji : « la possibilité de changer plusieurs cases d'une colonne en une fois »
     // Sanji, 13/11 : « Sélection multiple » et « Hors stock » : un liseré quand c'est éteint, rempli quand c'est actif
     // (comme la case Routine de l'appli) ; « Hors stock » montre les articles qu'on ne garde pas au dépôt ; une puce l'éteint
@@ -1301,12 +1329,12 @@ function pageStock(corps) {
  * total. Toucher une case ouvre la fiche ; une case à signaler est en couleur ; « — » : rien en stock ; case vide :
  * l'article n'existe pas. Un article sans largeur ou sans couleur reste en ligne, dessous. Même règle que l'appli (Pages.kt).
  */
-function grilleArticles(t, liste, horsStock) {
+function grilleArticles(t, liste, horsStock, rang) {
   // Sanji, 09/12 : les croisements « Hors stock » restent dans la grille, en gris, pour les remettre vite en cas de besoin
   const dedans = [...liste, ...(horsStock || []).filter(x => !liste.some(y => y.o.id === x.o.id))].filter(x => x.o.groupe && x.o.couleur);
   const blocs = [];
   if (dedans.length) {
-    const groupes = [...new Map(dedans.map(x => [x.o.groupe, num(x.o.g_ordre) ?? 99]))].sort((a, b) => a[1] - b[1]).map(e => e[0]);
+    const groupes = ranger([...new Map(dedans.map(x => [x.o.groupe, num(x.o.g_ordre) ?? 99]))].sort((a, b) => a[1] - b[1]).map(e => e[0]), rang && rang.colonnes);
     const reference = t === 'bobines' ? (groupes.find(g => g.startsWith('380')) || groupes[0]) : groupes[0];
     const ordre = (a, b) => (num(a.o.ordre) ?? 1e9) - (num(b.o.ordre) ?? 1e9);
     const couleursDepot = [...new Set([...dedans.filter(x => x.o.groupe === reference).sort(ordre),
@@ -1316,16 +1344,16 @@ function grilleArticles(t, liste, horsStock) {
     // Les bobines (des paires) : l'ancien ordre, Tornado après le 7035 (Sanji : « ancien ordre pour le Tornado des bobines »)
     const ORDRE = t === 'bobines' ? ['anthracite', 'blanc', 'gris', 'pizarra', 'beige rosé', 'luminoso', 'tornado', 'microcemento']
       : ['anthracite', 'noir', 'blanc', 'crème', 'gris', 'cuivre', 'pizarra', 'marron', 'tornado', 'beige rosé', 'luminoso', 'microcemento', 'bronze'];
-    const rang = c => { const i = ORDRE.indexOf(((teintesDe(t, { couleur: c })[0]) || '').toLowerCase()); return i >= 0 ? i : 1000 + couleursDepot.indexOf(c); };
-    const couleurs = [...couleursDepot].sort((a, b) => rang(a) - rang(b));
+    const parNorme = c => { const i = ORDRE.indexOf(((teintesDe(t, { couleur: c })[0]) || '').toLowerCase()); return i >= 0 ? i : 1000 + couleursDepot.indexOf(c); };
+    const couleurs = ranger([...couleursDepot].sort((a, b) => parNorme(a) - parNorme(b)), rang && rang.lignes);   // (rang : l'ordre à soi, vues.js)
     const par = new Map(dedans.map(x => [x.o.groupe + '|' + x.o.couleur, x.o]));
     const epaisseur = g => ({ 300: '7/10', 380: '7/10', 360: '10/10', 400: '10/10' })[(String(g).match(/\d{3}/) || [])[0]];
     // Sanji, 09/12 : les couleurs longues par leur code (« 7016 / Noir », « 7035 », « 7036 / Bronze »)
     const codes = { anthracite: '7016', luminoso: '7035', microcemento: '7036' };
     const nomCouleur = c => { const l = teintesDe(t, { couleur: c }).map(x => codes[x.toLowerCase()] || x); return l.length ? l.join(' / ') : c; };
-    blocs.push(el('div', { class: 'grille-cadre' }, el('table', { class: 'grille-stock' },
-      el('thead', {}, el('tr', {}, el('th', {}, ''), groupes.map(g => el('th', {}, g, t === 'bobines' && epaisseur(g) ? el('div', { class: 'ep' }, epaisseur(g)) : null)))),
-      el('tbody', {}, couleurs.map(c => el('tr', {}, el('th', { class: 'couleur' }, nomCouleur(c)),
+    blocs.push(el('div', { class: 'grille-cadre' }, el('table', { class: 'grille-stock', 'data-dossier': t },
+      el('thead', {}, el('tr', {}, el('th', {}, ''), groupes.map(g => el('th', { 'data-colonne': g }, g, t === 'bobines' && epaisseur(g) ? el('div', { class: 'ep' }, epaisseur(g)) : null)))),
+      el('tbody', {}, couleurs.map(c => el('tr', {}, el('th', { class: 'couleur', 'data-ligne': c }, nomCouleur(c)),
         groupes.map(g => caseGrille(t, par.get(g + '|' + c)))))))));
   }
   liste.filter(x => !(x.o.groupe && x.o.couleur)).forEach(x => blocs.push(...ligneArticle(x.t, x.o)));
@@ -1335,7 +1363,7 @@ function grilleArticles(t, liste, horsStock) {
 function caseGrille(t, o) {
   if (!o) return el('td', { class: 'vide' });
   // Hors stock : en gris, ni alerte ni routine ; un clic propose de le remettre en stock, puis de le compter
-  if (o.suivi === false) return el('td', { class: 'hors', title: o.nom || o.ref, onclick: async () => {
+  if (o.suivi === false) return el('td', { ...marqueArticle(t, o), class: 'hors', title: o.nom || o.ref, onclick: async () => {
     if (!(await confirmer(`« ${o.nom_court || o.nom} » est hors stock. Le remettre en stock ? Il revient dans les alertes et les routines (à compter).`))) return;
     try { await ecrire(t, o.id, { suivi: true }); (etat.redessinerStock || (() => principal('stock')))(); fenetreCompter(t, trouver(t, o.id) || o, { outils: true }); }
     catch (e) { alert(e.message); }
@@ -1346,21 +1374,23 @@ function caseGrille(t, o) {
     const m = metres(o);
     contenu = m.length ? [el('b', {}, `${nombreJoli(somme(m))} ml`), el('div', { class: 'petit' }, `${m.length} bob.`),
       m.length > 1 ? el('div', { class: 'petit' }, m.map(x => nombreJoli(Number(x))).join(' · ')) : null] : [el('b', {}, '—')];
+  } else if (t === 'accessoires') {
+    const q = num(o.quantite), mode = o.mode || 'quantite';
+    contenu = mode === 'niveau' ? [el('b', {}, o.niveau ? niveauLibelle(o.niveau) : '?')]
+      : q === null ? [el('b', {}, '?')]
+        : [el('b', { class: q ? null : 'zero' }, nombreJoli(q)), mode === 'mixte' && o.niveau ? el('div', { class: 'petit' }, `entamé : ${niveauLibelle(o.niveau)}`) : null];
   } else {
     const c = num(o.cartons), u = num(o.tuyaux), pc = num(o.par_carton) || 0;
     const total = (c ?? 0) * pc + (u ?? 0);
     contenu = c === null && u === null ? [el('b', {}, '?')] : total <= 0 ? [el('b', {}, '—')]
       : [el('b', {}, [c > 0 ? `${nombreJoli(c)} c` : null, u > 0 ? `${nombreJoli(u)} u` : null].filter(Boolean).join(' + ')), el('div', { class: 'petit' }, `${nombreJoli(total)} desc.`)];
   }
-  return el('td', { class: 'case' + (enAlerte(s) ? ` p-${s}` : ''), title: o.nom || o.ref, onclick: () => fenetreCompter(t, o, { outils: true }) }, contenu);
+  return el('td', { ...marqueArticle(t, o), class: 'case' + (enAlerte(s) ? ` p-${s}` : ''), title: o.nom || o.ref, onclick: () => fenetreCompter(t, o, { outils: true }) }, contenu);
 }
 
 // ------------------------------------------------------------------ Stock en tableau (façon Excel)
 
-/** Sanji, 11/11 : « un aperçu plus Excel serait plus simple pour eux, avec des trucs qui peuvent se déployer ;
- *  possible d'avoir les deux ? réglable dans les paramètres en type d'affichage des stocks ».
- *  Le choix est retenu sur l'appareil (chacun le sien) ; d'office : le tableau. */
-function affichageStock() { return lireStockage('sd_affichage') === 'dossiers' ? 'dossiers' : 'tableau'; }
+// Le choix de la vue (la forme et l'ordre) : affichageStock(), ordreStock() et choixAffichage(), dans vues.js
 
 /** Toutes les colonnes possibles (Sanji : « que le site mémorise la disposition des patrons, la possibilité d'ajouter
  *  des colonnes, et que ça ne casse pas tout »). « Article » reste la première et ⚙ la dernière ; les autres se
@@ -1459,8 +1489,15 @@ function trier(articles) {
 function fenetreColonnes(apres) {
   let choix = colonnesChoisies().map(c => c.k);
   const liste = el('div');
-  const typeAffichage = el('div', { class: 'puces' }, [['tableau', 'Tableau (façon Excel)'], ['dossiers', 'Dossiers']].map(([k, lib]) =>
-    el('button', { class: affichageStock() === k ? 'actif' : '', onclick: () => { ecrireStockage('sd_affichage', k); fermerFenetre(); apres(); } }, lib)));
+  // Les colonnes ne servent qu'à la liste ; en dossiers, seulement le choix de la forme et de l'ordre
+  if (affichageStock() !== 'tableau') {
+    ouvrirFenetre(el('div', {},
+      el('h2', {}, '⚙︎ Affichage du stock'),
+      choixAffichage(() => { fermerFenetre(); apres(); }),
+      el('p', { class: 'aide' }, 'Ça ne change que ta façon de voir : le dépôt, l\'appli et les routines restent pareils.'),
+      el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: fermerFenetre }, 'Fermer')));
+    return;
+  }
   function dessiner() {
     vider(liste);
     const ordre = [...choix, ...COLONNES_TOUTES.map(c => c.k).filter(k => !choix.includes(k))];
@@ -1485,9 +1522,8 @@ function fenetreColonnes(apres) {
   const msg = el('p', { class: 'erreur' });
   ouvrirFenetre(el('div', {},
     el('h2', {}, '⚙︎ Affichage du stock'),
-    el('div', { class: 'titre-section', style: 'margin-top:10px' }, 'Type d\'affichage'),
-    typeAffichage,
-    el('div', { class: 'titre-section' }, 'Colonnes du tableau'),
+    choixAffichage(() => { fermerFenetre(); apres(); }),
+    el('div', { class: 'titre-section' }, 'Colonnes de la liste'),
     el('p', { class: 'aide' }, '« Article » reste toujours la première colonne. Coche ce que tu veux voir ; range en glissant ☰ (ou avec ↑ ↓). Dans le tableau, tu peux aussi glisser le titre d\'une colonne pour la déplacer, et le toucher pour trier. C\'est retenu sur ton compte, sur tous tes appareils. Une colonne nouvelle (une information qui n\'existe pas encore) : demande-la dans ✎ Idées.'),
     liste, msg,
     el('button', { class: 'principal', onclick: async ev => {
@@ -1525,7 +1561,7 @@ function tableauEntrepot(e, garde, toutOuvrir, redessiner) {
       const articles = sous.flatMap(s => s.articles);
       return articles.length ? { z: n.zone, sous, articles } : null;
     }
-    const articles = articlesDuRayon(n.zone.id, etat.filtre === 'passtock').filter(x => garde(x.t, x.o));
+    const articles = n.articles || articlesDuRayon(n.zone.id, etat.filtre === 'passtock').filter(x => garde(x.t, x.o));
     return articles.length ? { z: n.zone, sous: null, articles } : null;
   }
   const blocs = e.enfants.map(collecter).filter(Boolean);
@@ -1535,7 +1571,7 @@ function tableauEntrepot(e, garde, toutOuvrir, redessiner) {
   const tr = triActuel();
   const fleche = k => tr && tr.k === k ? (tr.sens === 1 ? ' ▲' : ' ▼') : '';
   const corpsT = el('tbody');
-  function rendre(b, niveau) {
+  function rendre(b, niveau, parents) {
     const cle = 'z:' + b.z.id;
     const ouvert = toutOuvrir() || etat.ouverts.has(cle);
     const nAlerte = b.articles.filter(x => enAlerte(statut(x.t, x.o))).length;
@@ -1548,16 +1584,23 @@ function tableauEntrepot(e, garde, toutOuvrir, redessiner) {
       caseGroupe = el('input', { type: 'checkbox', class: 'coche-ligne', checked: toutCoche, title: 'Tout cocher dans ce rayon',
         onclick: ev => { ev.stopPropagation(); cles.forEach(k => toutCoche ? etat.selection.delete(k) : etat.selection.add(k)); redessiner(); if (etat.majBarreLot) etat.majBarreLot(); } });
     }
-    corpsT.append(el('tr', { class: 'groupe', onclick: () => { if (ouvert) etat.ouverts.delete(cle); else etat.ouverts.add(cle); redessiner(); } },
+    corpsT.append(el('tr', { class: 'groupe', 'data-glisse-dossier': b.z.dossier || null, 'data-groupe': cle, onclick: () => {
+      // Un seul dossier ouvert à la fois (Sanji, 18/12), avec ceux qui le contiennent ; il reste à l'écran
+      if (ouvert) etat.ouverts.delete(cle);
+      else etat.ouverts = new Set([...parents, cle]);
+      redessiner();
+      const ici = [...document.querySelectorAll('.liste-stock tr.groupe')].find(x => x.dataset.groupe === cle);
+      if (ici && !ouvert) ici.scrollIntoView({ block: 'nearest' });
+    } },
       el('td', { colspan: nCol },
-        el('span', { class: 'colle', style: `padding-left:${niveau * 18}px` }, caseGroupe, `${ouvert ? '▾' : '▸'} ${b.z.id} · ${b.z.libelle || ''}`,
+        el('span', { class: 'colle', style: `padding-left:${niveau * 18}px` }, caseGroupe, `${ouvert ? '▾' : '▸'} ${b.z.titre || `${b.z.id} · ${b.z.libelle || ''}`}`,
           el('span', { class: 'compte' }, `${nb} article${nb > 1 ? 's' : ''}`),
           nAlerte ? el('span', { class: 'compte alerte' }, `· ${nAlerte} à signaler`) : null))));
     if (!ouvert) return;
-    if (b.sous) b.sous.forEach(s => rendre(s, niveau + 1));
+    if (b.sous) b.sous.forEach(s => rendre(s, niveau + 1, [...parents, cle]));
     else trier(b.articles).forEach(x => corpsT.append(...ligneTableau(x.t, x.o, cols)));
   }
-  blocs.forEach(b => rendre(b, 0));
+  blocs.forEach(b => rendre(b, 0, []));
   // Le titre d'une colonne : le toucher trie ; le glisser déplace la colonne (Sanji : « changer l'ordre des colonnes par simple glisser-déposer »)
   const titre = (k, texte, classe) => {
     const th = el('th', { class: 'triable' + (classe ? ' ' + classe : ''), 'data-k': k === 'article' ? null : k,
@@ -1661,7 +1704,7 @@ function ligneTableau(t, o, cols) {
       ligne.classList.toggle('choisie', ev.target.checked);
       if (etat.majBarreLot) etat.majBarreLot();
     } }) : null;
-  const ligne = el('tr', { class: 'ligne-article' + (s === 'MANQUE' ? ' manque-ligne' : '') + (choisie ? ' choisie' : ''),
+  const ligne = el('tr', { ...marqueArticle(t, o), class: 'ligne-article' + (s === 'MANQUE' ? ' manque-ligne' : '') + (choisie ? ' choisie' : ''),
       onclick: () => { if (coche) coche.click(); else basculer(); } },
     // 🕐 au bout du nom (Sanji : « une 🕐 sur chaque item ») ; pas pendant « ☑ Plusieurs » (le nom coche la ligne)
     el('td', { class: 'col1', title: o.nom || o.ref }, el('div', { class: 'nom-case' }, coche, el('span', {}, o.nom_court || o.nom || o.ref),
@@ -1704,9 +1747,9 @@ function sousLignes(t, o, cols) {
     el('td', { class: 'col1' }, el('span', { class: 'sous-libelle' }, libelle)),
     cols.map(c => c.k === 'stock' ? cellule : el('td')));
   if (t === 'bobines') {
-    const m = metres(o), coef = coefBobine(o);
-    return [...m.map((x, i) => ligneSous(`└ Bobine n°${i + 1}`, caseBobine(o, i, coef))),
-      ligneSous(`└ n°${m.length + 1}`, caseBobine(o, m.length, coef))];
+    const m = metres(o), ps = peseesBobine(o);
+    return [...m.map((x, i) => ligneSous(`└ Bobine n°${i + 1}`, caseBobine(o, i, ps))),
+      ligneSous(`└ n°${m.length + 1}`, caseBobine(o, m.length, ps))];
   }
   const pc = num(o.par_carton);
   return [ligneSous(`└ Cartons${pc ? ` (× ${nombreJoli(pc)})` : ''}`, caseDescente(o, 'cartons')),
@@ -1718,9 +1761,9 @@ async function ecrireComptage(t, o, champs) {
   (etat.redessinerStock || (() => principal(etat.onglet)))();
 }
 
-function caseBobine(o, i, coef) {
+function caseBobine(o, i, ps) {
   const m = metres(o), nouvelle = i >= m.length;
-  const td = el('td', { class: 'nombre modifiable', title: 'Toucher pour modifier' + (coef ? ' (ou taper le poids suivi de « kg »)' : '') },
+  const td = el('td', { class: 'nombre modifiable', title: 'Toucher pour modifier' + (ps.length ? ' (ou taper le poids suivi de « kg »)' : '') },
     nouvelle ? el('span', { class: 'aide' }, 'nouvelle bobine') : `${nombreJoli(m[i])} ml`,
     // Double appui pour l'enlever (Sanji, 13/11), à la place de la question
     nouvelle ? null : boutonSupprimer(`Enlever la bobine n°${i + 1} (${nombreJoli(m[i])} ml)`, () => {
@@ -1729,15 +1772,16 @@ function caseBobine(o, i, coef) {
     }, 'petit croix-bobine'));
   td.addEventListener('click', ev => {
     ev.stopPropagation();
-    editerSousCase(td, nouvelle ? '' : nombreJoli(m[i]), `Bobine n°${i + 1}` + (nouvelle ? ' (nouvelle)' : ''),
-      { 'data-bobine': '1', 'data-coef': coef ?? '' },
+    editerSousCase(td, nouvelle ? '' : nombreJoli(m[i]), `Bobine n°${i + 1}` + (nouvelle ? ' (nouvelle)' : '') + formulesKg(ps),
+      { 'data-bobine': '1', 'data-pesees': JSON.stringify(ps) },
       v => {
         if (!v) return null;                                  // vide : rien (pour enlever une bobine : ✕)
         const kg = /kg\s*$/i.test(v), brut = v.replace(/kg\s*$/i, '').trim();
         const d0 = estUnCalcul(brut) ? resultatCalcul(brut) : Number(brut.replace(',', '.'));
         if (d0 === null || isNaN(d0)) throw new Error('Il faut un nombre de mètres (ou le poids suivi de « kg »).');
-        if (kg && !coef) throw new Error('Le poids au mètre de cette bobine n\'est pas connu : tape les mètres.');
-        const d = kg ? Math.floor(d0 / coef + 1e-9) : d0;
+        if (kg && !ps.length) throw new Error('Le poids au mètre de cette bobine n\'est pas connu : tape les mètres.');
+        // Au clavier, « 150 kg » : la première façon de peser (le petit mandrin)
+        const d = kg ? metresPesee(ps[0], d0) : d0;
         if (d <= 0) throw new Error('Une bobine à 0 n\'existe pas : pour l\'enlever, touche ✕.');
         const l = m.slice();
         if (nouvelle) l.push(d); else { if (l[i] === d) return null; l[i] = d; }
@@ -1901,7 +1945,8 @@ function fenetreCompter(t, o, options) {
   if (t === 'bobines') {
     // Comme dans l'appli (Sanji, 13/11) : une case par bobine, et toujours une case vide au bout (« une bobine où il n'y a
     // rien d'écrit n'existe pas, elle est juste là pour pouvoir la remplir ») ; sur téléphone, le pavé : Mètres ou Kg
-    const coef = coefBobine(o);
+    const ps = peseesBobine(o);           // les touches Kg (le mandrin retiré, 11/12)
+    const neuve = longueurNeuve(o), seuilBobine = num(o.seuil);
     const liste = el('div', { class: 'liste-bobines' });
     const totalVue = el('p', { class: 'aide' });
     const cases = () => [...liste.querySelectorAll('input')];
@@ -1910,6 +1955,12 @@ function fenetreCompter(t, o, options) {
       const l = cases().map(lireCase).filter(x => x !== null && !isNaN(x) && x > 0);
       totalVue.textContent = `${l.length} bobine${l.length > 1 ? 's' : ''} · ${nombreJoli(l.reduce((a, b) => a + b, 0))} ml`;
       [...liste.children].forEach((ligne, k, tout) => {
+        // La barre de la bobine (Sanji, 18/12 : « les lignes de couleur qui faisaient un visuel des bobines ») : remplie selon ce
+        // qui reste par rapport à une neuve, verte, orange sous le seuil ; elle suit ce qu'on tape
+        const x = lireCase(ligne.querySelector('input')), ok = x !== null && !isNaN(x) && x > 0, j = ligne.querySelector('.jauge');
+        j.classList.toggle('basse', ok && seuilBobine !== null && x < seuilBobine);
+        j.style.visibility = ok ? '' : 'hidden';
+        j.querySelector('i').style.width = ok ? `${Math.max(3, Math.min(100, x / neuve * 100))}%` : '0';
         ligne.querySelector('.num-bobine').textContent = `n°${k + 1}`;
         ligne.querySelector('input').dataset.titre = `Bobine n°${k + 1}` + (k === tout.length - 1 && !ligne.querySelector('input').value.trim() ? ' (nouvelle)' : '');
         ligne.querySelector('button').style.visibility = k === tout.length - 1 && !ligne.querySelector('input').value.trim() ? 'hidden' : '';
@@ -1925,9 +1976,10 @@ function fenetreCompter(t, o, options) {
     };
     function ajouterCase(v) {
       const i = el('input', { type: 'text', inputmode: 'decimal', value: v === null ? '' : nombreJoli(v), placeholder: 'nouvelle bobine (mètres)',
-        'data-bobine': '1', 'data-coef': coef ?? '', autocomplete: 'off' });
+        'data-bobine': '1', 'data-pesees': JSON.stringify(ps), autocomplete: 'off' });
       const ligne = el('div', { class: 'ligne-bobine' }, el('span', { class: 'num-bobine' }),
-        i, boutonSupprimer('Enlever cette bobine', () => { ligne.remove(); assurerVide(); maj(); }, 'petit'));
+        el('div', { class: 'saisie-bobine' }, i, el('div', { class: 'jauge', 'aria-hidden': 'true' }, el('span', { class: 'barre' }, el('i', {})))),
+        boutonSupprimer('Enlever cette bobine', () => { ligne.remove(); assurerVide(); maj(); }, 'petit'));
       i.addEventListener('input', () => { assurerVide(); maj(); });
       // Au clavier (ordinateur) : Entrée passe à la bobine suivante
       i.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); const c = cases(); const s = c[c.indexOf(i) + 1]; if (s) s.focus(); } });
@@ -1935,7 +1987,7 @@ function fenetreCompter(t, o, options) {
     }
     metres(o).slice().sort((a, b) => b - a).forEach(ajouterCase);
     assurerVide(); maj();
-    corps.push(el('label', {}, 'Bobines au dépôt : les mètres de chacune' + (coef ? ` (au pavé, Kg : mètres = kg ÷ ${nombreJoli(coef)})` : '')),
+    corps.push(el('label', {}, 'Bobines au dépôt : les mètres de chacune' + (ps.length ? ` · au pavé${formulesKg(ps)}` : '')),
       liste, totalVue,
       el('p', { class: 'aide' }, 'Une case vide n\'est pas une bobine. Les bobines sorties chez un ouvrier ne sont pas comptées ici.'));
     lire = () => {
@@ -1965,6 +2017,23 @@ function fenetreCompter(t, o, options) {
       if (tc === null && tu === null) throw new Error('Indique les cartons et/ou les unités.');
       return { quantite: (tc ?? 0) * pc + (tu ?? 0) };
     };
+  } else if ((o.mode || 'quantite') === 'quantite') {
+    // À l'unité (le menu du clic droit, une case de tableau) ; gouttières et descentes zinc : les mètres se calculent en direct
+    const L = longueurUnite(o), unite = o.unite || 'quantité';
+    const c = champTexte(nb(o.quantite), unite), total = el('p', { class: 'aide' });
+    const maj = () => { const v = lireNombreCase(c.value, '').valeur; total.textContent = L ? `${nombreJoli(L)} m l'unité · ${v === null ? '?' : nombreJoli(v * L)} ml en tout` : ''; };
+    const majSur = () => { try { maj(); } catch (e) { total.textContent = ''; } };
+    c.addEventListener('input', majSur); majSur();
+    corps.push(el('label', {}, unite.charAt(0).toUpperCase() + unite.slice(1)), c, L ? total : null);
+    lire = () => {
+      const q = lireNombreCase(c.value, '').valeur;
+      if (q === null) throw new Error('Indique combien il y en a.');
+      return { quantite: q };
+    };
+  } else if (o.mode === 'niveau') {
+    const n = choixListe([[null, '— niveau —'], ...niveaux()], o.niveau);
+    corps.push(el('label', {}, 'Niveau, à l\'œil'), n);
+    lire = () => { if (!n.value) throw new Error('Choisis un niveau.'); return { niveau: n.value }; };
   } else {
     const c = champTexte(nb(o.quantite), 'cartons fermés');
     const n = choixListe([[null, '— niveau —'], ...niveaux()], o.niveau);
@@ -2146,7 +2215,7 @@ function pageSignaler(corps) {
       const bloc = el('div', { class: 'carte' }, el('div', { style: 'font-weight:700;margin-bottom:6px' }, f));
       parF[f].forEach(x => {
         const k = x.t + '|' + x.o.id;
-        bloc.append(el('div', { class: 'rangee', style: 'padding:6px 0;border-top:1px solid var(--ligne)' },
+        bloc.append(el('div', { ...marqueArticle(x.t, x.o), class: 'rangee', style: 'padding:6px 0;border-top:1px solid var(--ligne)' },
           el('input', { type: 'checkbox', checked: coche(x), onchange: ev => { etat.coches.set(k, ev.target.checked); principal('signaler'); } }),
           el('div', { class: 'etire' }, el('div', { class: 'nom' }, x.o.nom || x.o.ref), el('div', { class: 'ref' }, `${x.o.ref} · ${valeurCourte(x.t, x.o) || '?'}`),
             x.o.manque ? el('div', { class: 'manque' }, texteManque(x.o)) : null),
@@ -2829,15 +2898,17 @@ function editeurRetour(options) {
       const nom = (o && (o.nom_court || o.nom)) || l.id;
       const corps = [];
       if (l.t === 'bobines') {
-        const coef = o ? coefBobine(o) : null;
+        const ps = o ? peseesBobine(o) : [];       // les touches Kg (le mandrin retiré, 11/12)
         l.bobines.forEach((m, j) => corps.push(el('div', { class: 'rangee', style: 'align-items:center' },
           el('span', { class: 'etire' }, `Bobine de ${nombreJoli(m)} ml`),
           boutonSupprimer('Enlever cette bobine', () => { l.bobines.splice(j, 1); dessiner(); }, 'petit'))));
-        const saisie = el('input', { type: 'text', inputmode: 'decimal', placeholder: coef ? 'mètres, ou kilos' : 'mètres', style: 'max-width:140px' });
+        const saisie = el('input', { type: 'text', inputmode: 'decimal', placeholder: ps.length ? 'mètres, ou kilos' : 'mètres', style: 'max-width:140px' });
         const lire = () => { const v = Number(String(saisie.value).replace(/\s/g, '').replace(',', '.')); return isNaN(v) || v <= 0 ? null : v; };
-        corps.push(el('div', { class: 'rangee', style: 'align-items:center' }, saisie,
+        corps.push(el('div', { class: 'rangee', style: 'align-items:center;flex-wrap:wrap' }, saisie,
           el('button', { class: 'petit', onclick: () => { const v = lire(); if (v) { l.bobines.push(v); dessiner(); } } }, '+ en mètres'),
-          coef ? el('button', { class: 'petit', onclick: () => { const v = lire(); if (v) { const m = Math.floor(v / coef + 1e-9); if (m > 0) { l.bobines.push(m); dessiner(); } } } }, `+ en kg (÷ ${nombreJoli(coef)})`) : null));
+          ps.map(p => el('button', { class: 'petit', title: `mètres = ${p.mandrin > 0 ? `(kg − ${nombreJoli(p.mandrin)})` : 'kg'} ÷ ${nombreJoli(p.coef)}`,
+            onclick: () => { const v = lire(); if (v) { const m = metresPesee(p, v); if (m > 0) { l.bobines.push(m); dessiner(); } } } },
+            `+ en ${p.touche.toLowerCase()}`))));
       } else if (l.t === 'descentes') {
         corps.push(compteur('Cartons entiers', l.cartons, v => { l.cartons = v; }), compteur('À l\'unité', l.unites, v => { l.unites = v; }));
       } else {
@@ -3614,14 +3685,10 @@ function pageIdees(corps) {
 // ------------------------------------------------------------------ Comptes
 
 async function pageComptes(corps) {
-  // Type d'affichage du stock (retenu sur cet appareil)
-  const choixAffichage = el('div', { class: 'puces' }, [['tableau', 'Tableau (façon Excel)'], ['dossiers', 'Dossiers']].map(([k, lib]) =>
-    el('button', { class: affichageStock() === k ? 'actif' : '', onclick: () => { ecrireStockage('sd_affichage', k); principal('comptes'); } }, lib)));
   corps.append(
     el('h2', { style: 'margin:4px 0 0' }, '⚙︎ Réglages'),
-    el('div', { class: 'titre-section', style: 'margin-top:12px' }, 'Type d\'affichage du stock'),
-    choixAffichage,
-    el('p', { class: 'aide' }, 'Tableau : une ligne par article, en colonnes ; les zones se plient et se déplient. Dossiers : des cartes par zone. Le choix est retenu sur cet appareil.'),
+    el('div', { class: 'titre-section', style: 'margin-top:12px' }, 'Affichage du stock'),
+    choixAffichage(() => principal('comptes')),
     el('div', { class: 'titre-section' }, 'Mon compte'),
     el('p', {}, el('strong', {}, etat.identifiant || '?'), etat.admin ? ' · admin' : etat.magasinier ? ' · magasinier' : ' · lecture seule'),
     el('button', { class: 'second', style: 'width:100%;margin-top:4px', onclick: () => ecranChangement(false) }, 'Changer mon mot de passe ou mon identifiant'),

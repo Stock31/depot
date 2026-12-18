@@ -384,3 +384,68 @@ button.graph-ligne-article:hover strong { color: var(--accent); text-decoration:
 details.dossier { overflow: clip; }
 .grille-stock thead th { position: sticky; top: var(--haut-entete, 0px); z-index: 2; }
 .grille-stock thead th:first-child { background: var(--carte); }
+/* Sur un PC, la grille profite de la place : écriture plus grande, cases plus hautes (Sanji, 18/12) */
+@media (min-width: 900px) {
+  .grille-cadre { padding: 10px 12px 14px; }
+  .grille-stock { border-spacing: 4px; }
+  .grille-stock thead th { font-size: 16px; padding: 8px 4px; }
+  .grille-stock thead th .ep { font-size: 12px; }
+  .grille-stock th.couleur { font-size: 15px; padding: 6px 10px; }
+  .grille-stock td { padding: 8px 4px; }
+  .grille-stock td b { font-size: 16px; }
+  .grille-stock td .petit { font-size: 13px; }
+  .grille-stock td.hors .petit { font-size: 12px; }
+}
+/* Compter une bobine : sa barre de couleur sous la case, comme dans le détail de la liste (Sanji, 18/12) */
+.saisie-bobine { flex: 1; min-width: 0; }
+.saisie-bobine input { width: 100%; }
+.saisie-bobine .jauge { margin: 4px 2px 2px; }
+.saisie-bobine .jauge .barre { max-width: none; height: 8px; }
+.saisie-bobine .jauge .barre i { transition: width .15s; }
+
+/* Les vues du Stock par parties (vues.js, 18/12) : Alu, Zinc, Le reste, ou celles qu'on fabrique */
+.partie { margin: 0 0 18px; border-radius: 14px; }
+.partie > h2 { display: flex; align-items: baseline; gap: 10px; font-size: 20px; margin: 18px 4px 8px; color: var(--accent); }
+.partie > h2 .compte { font-size: 13px; font-weight: 600; color: var(--gris); }
+.partie > h2 .compte.alerte { color: var(--rouge); }
+.partie.visee { outline: 3px solid var(--accent); outline-offset: 4px; }
+.partie .pose-avant, .partie tr.pose-avant > * { box-shadow: 0 -4px 0 var(--accent); }
+.partie .pose-apres, .partie tr.pose-apres > * { box-shadow: 0 4px 0 var(--accent); }
+.partie tr.pose-avant, .partie tr.pose-apres { box-shadow: none; }
+.partie th.pose-avant { box-shadow: -5px 0 0 var(--orange); }
+.partie th.pose-apres { box-shadow: 5px 0 0 var(--orange); }
+@media (hover: hover) { .partie summary, .partie [data-ligne], .partie [data-colonne] { cursor: grab !important; } }
+.grille-stock thead th.titre-grille { color: var(--encre); text-align: left; padding-left: 8px; }
+.grille-stock td:not(.p-SIGNALER):not(.p-VUE):not(.p-MANQUE) b.zero { color: var(--gris); font-weight: 400; }
+/* Glisser à la souris : l'étiquette qui suit le curseur, et la barre des parties en haut */
+body.en-glisse, body.en-glisse * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.etiquette-glisse { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; background: var(--accent); color: var(--sur-accent); font-weight: 700;
+  font-size: 14px; padding: 6px 12px; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.3); max-width: 280px; }
+.cibles-parties { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 55; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  background: var(--carte); border: 2px solid var(--accent); border-radius: 14px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.3); width: max-content; max-width: 94vw; }
+.cible-partie { min-width: 110px; text-align: center; padding: 16px 14px; border: 2px dashed var(--ligne); border-radius: 10px; font-weight: 700; color: var(--encre); }
+.cible-partie.ici { opacity: .45; }
+.cible-partie.visee { border-style: solid; border-color: var(--accent); background: var(--accent); color: var(--sur-accent); opacity: 1; }
+/* Fabriquer son ordre */
+.bloc-partie { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.bloc-partie .titre-partie { flex-wrap: nowrap; }
+.bloc-partie .titre-partie input { width: auto; font-weight: 700; padding: 8px 10px; }
+.bloc-partie .vide-partie { margin: 8px 2px 2px; }
+.bloc-partie .ligne-colonne .etire { flex: 1; min-width: 0; }
+.bloc-partie .ligne-colonne:last-child { border-bottom: 0; }
+/* Le message qui s'en va tout seul */
+.annonce { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 12px;
+  background: var(--encre); color: var(--fond); border-radius: 12px; padding: 10px 14px; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.35); width: max-content; max-width: 92vw; }
+/* Le menu d'un article : clic droit, appui long */
+.menu-article { position: fixed; z-index: 50; min-width: 240px; max-width: min(340px, 94vw); background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.35); padding: 6px; }
+.menu-article .menu-titre { font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--ligne); margin-bottom: 4px; }
+.menu-article .menu-titre span { display: block; font-weight: 400; font-size: 12px; color: var(--gris); }
+.menu-article > button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 11px 10px; font-size: 15px; cursor: pointer; }
+.menu-article > button:hover, .menu-article > button:focus-visible { background: var(--fond); }
+.menu-deplacer { border-top: 1px solid var(--ligne); margin-top: 4px; padding: 8px 10px; font-size: 13px; color: var(--gris); }
+.menu-deplacer .rangee { margin-top: 6px; }
+@media (pointer: coarse) { [data-art] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } }
+/* Ouvrir un dossier referme les autres : c'est vues.js qui garde la place à l'écran, pas le navigateur */
+.liste-stock { overflow-anchor: none; }
+.partie summary.pose-avant { box-shadow: inset 0 4px 0 var(--accent); }

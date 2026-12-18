@@ -148,12 +148,17 @@ function construirePave() {
  * une grande touche ✓ d'office ; deux touches quand il y a deux façons de valider (bobine : Mètres / Kg ; descentes :
  * Carton / Descente).
  */
+/** Les façons de peser d'une case de bobine (data-pesees, écrit par app.js), ou rien. */
+function peseesDe(cible) { try { return JSON.parse(cible.dataset.pesees || '[]'); } catch (e) { return []; } }
+
 function actionsPave(cible) {
   const bouton = (lib, faire, actif = true, grand = false) => el('button', { class: 'pave-action' + (grand ? ' grand' : ''), type: 'button',
     tabindex: '-1', disabled: !actif, 'aria-label': grand ? 'Valider' : lib, onclick: faire }, lib);
   if (cible.dataset.bobine) {
-    const coef = num(cible.dataset.coef);
-    return [bouton('Mètres', () => validerPave('m')), bouton('Kg', () => validerPave('kg'), coef !== null && coef > 0)];
+    // Une touche par façon de peser : « Kg », ou « Kg petit » / « Kg gros » (le mandrin retiré, 11/12 : peseesBobine)
+    const ps = peseesDe(cible);
+    return [bouton('Mètres', () => validerPave('m')),
+      ...(ps.length ? ps.map((p, i) => bouton(p.touche, () => validerPave('kg:' + i))) : [bouton('Kg', () => {}, false)])];
   }
   if (cible.dataset.descente) return [bouton('Carton', () => validerPave('cartons')), bouton('Descente', () => validerPave('tuyaux'))];
   return [bouton('✓', () => validerPave('ok'), true, true)];
@@ -211,9 +216,9 @@ function majPave() {
   PAVE.ecranCalcul.textContent = calcul ? `${affichageCalcul(s)} =` : ' ';
   PAVE.ecranResultat.textContent = !s ? '—' : calcul ? (r === null ? '?' : nombreJoli(r)) : s;
   PAVE.ecranResultat.classList.toggle('vide', !s);
-  const coef = PAVE.cible && PAVE.cible.dataset.bobine ? num(PAVE.cible.dataset.coef) : null;
+  const ps = PAVE.cible && PAVE.cible.dataset.bobine ? peseesDe(PAVE.cible) : [];
   PAVE.ecranDetail.textContent = calcul && r === null ? 'calcul impossible'
-    : (r !== null && coef ? `en Kg : ${nombreJoli(Math.floor(r / coef + 1e-9))} ml` : '');
+    : (r !== null && ps.length ? ps.map(p => `${p.touche} : ${nombreJoli(metresPesee(p, r))} ml`).join(' · ') : '');
 }
 
 /** Les cases à pavé qui suivent celle-ci, dans le même cadre (fenêtre ou page). */
@@ -238,11 +243,11 @@ function validerPave(quoi) {
     if (dest !== c) dest.focus(); else majPave();
     return;
   }
-  if (quoi === 'm' || quoi === 'kg') {
-    // Bobines : la longueur, ou le poids converti en mètres ; puis la bobine suivante
+  if (quoi === 'm' || quoi.startsWith('kg')) {
+    // Bobines : la longueur, ou le poids converti en mètres (le mandrin retiré) ; puis la bobine suivante
     if (s) {
-      const coef = num(c.dataset.coef);
-      const m = quoi === 'kg' && coef ? Math.floor(r / coef + 1e-9) : r;
+      const p = quoi.startsWith('kg:') ? peseesDe(c)[Number(quoi.slice(3))] : null;
+      const m = p ? metresPesee(p, r) : r;
       if (m <= 0) {
         c.value = c.dataset.avant || ''; c.dispatchEvent(new Event('input', { bubbles: true }));
         PAVE.saisie = ''; majPave();
