@@ -21,6 +21,14 @@ const ARTICLES = ['accessoires', 'bobines', 'descentes'];
 
 // ------------------------------------------------------------------ petits outils
 
+/**
+ * Sanji, 22/12 : « sur la présentation du patron, le 7036 et le 7035 nommés par leur chiffre et non par leur nom ». À
+ * l'écran seulement, dans tous les textes que dessine el() : « Luminoso » → 7035, « Microcemento » / « Microcem. » → 7036
+ * (« Luminoso 7035 » → 7035). Les noms du document ne changent pas, ni l'appli, ni ce qu'on tape dans les cases.
+ */
+const COULEURS_EN_CHIFFRES = [[/\bluminoso(?:\s+7035)?\b/gi, '7035'], [/\bmicrocem(?:ento\b|\.)(?:\s+7036\b)?/gi, '7036']];
+function texteVu(s) { return /lumin|microc/i.test(s) ? COULEURS_EN_CHIFFRES.reduce((x, [re, v]) => x.replace(re, v), s) : s; }
+
 /** Crée un élément ; les textes passent toujours par textContent (jamais de HTML venu du document). */
 function el(tag, props, ...enfants) {
   const e = document.createElement(tag);
@@ -34,7 +42,7 @@ function el(tag, props, ...enfants) {
   }
   for (const c of enfants.flat()) {
     if (c === null || c === undefined || c === false) continue;
-    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    e.append(c instanceof Node ? c : document.createTextNode(texteVu(String(c))));
   }
   // Une case de nombre : sur téléphone, le pavé du site à la place du clavier (calculette.js, Sanji 13/11)
   if (tag === 'input' && e.getAttribute('inputmode') === 'decimal' && typeof preparerCaseNombre === 'function') preparerCaseNombre(e);
