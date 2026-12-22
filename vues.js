@@ -628,7 +628,8 @@ function uniteCommande(t, o) {
   const l = longueurUnite(o);
   if (enCartonsEtUnites(o)) return { unite: 'cartons', rappel: `1 carton = ${nombreCommande(pc, u)}` + (l ? ` = ${nombreJoli(pc * l)} m` : '') };
   if (l) return { unite: u, rappel: `${nombreCommande(1, u)} = ${nombreJoli(l)} m` };
-  if (u.toLowerCase().startsWith('carton') && pc > 0) return { unite: 'cartons', rappel: `1 carton = ${nombreJoli(pc)}` };
+  // Compté en cartons, avec ce qu'il y a dedans (Sanji, 22/12 : fonds, angles intérieurs et extérieurs, G300, G380, demi-ronde)
+  if (u.toLowerCase().startsWith('carton') && pc > 0) return { unite: 'cartons', rappel: `1 carton = ${nombreCommande(pc, 'pièces')}` };
   return { unite: u, rappel: null };
 }
 

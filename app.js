@@ -408,7 +408,7 @@ function mouvementBrut(m, qui, unite, n, mm) {
     case 'sortie': return `Sortie −${n}${unite}${qui}`;
     case 'bobine_sortie': return `Bobine de ${mm} ml sortie${qui}`;
     case 'bobine_retour': return (num(m.retour) || 0) <= 0 ? `Bobine de ${mm} ml finie${qui}` : `Bobine ramenée : ${nombreJoli(num(m.retour))} ml sur ${mm} ml${qui}`;
-    case 'bobine_neuve': return `Bobine neuve de ${mm} ml`;
+    case 'bobine_neuve': return num(m.n) > 1 ? `${nombreJoli(num(m.n))} bobines neuves de ${mm} ml` : `Bobine neuve de ${mm} ml`;   // (plusieurs : une commande rentrée, 22/12)
     case 'kit': return m.bobines ? `Parti dans un kit : ${n} bobine(s) (${mm} ml)` : `Parti dans un kit : −${n}${unite}`;
     case 'kit_retour': return `Revenu d'un kit : +${n}${unite}`;
     // Kits déploiement (départs et retours par employé)
