@@ -619,22 +619,41 @@ function nombreCommande(n, plusieurs) {
   const u = n >= 2 ? plusieurs : String(plusieurs).split(' ').map(m => m.replace(/s$/, '')).join(' ');
   return `${nombreJoli(n)} ${u}`;
 }
+/** Ce qu'il y a dans un carton : « 20 pièces » ; un fond, moitié gauches, moitié droites (Sanji, 22/12 : « fond 25 gauche et 25 droite »). */
+function contenuCarton(o, pc) {
+  const ref = String(o.ref || o.id || '').toUpperCase();
+  if (ref.startsWith('FON-') && pc % 2 === 0) return `${nombreJoli(pc / 2)} gauches + ${nombreJoli(pc / 2)} droites`;
+  // Les pattes Gutti, comptées en cartons : 30 paires par carton (Sanji, 22/12)
+  if (ref.startsWith('PAT-') && String(o.unite || '').toLowerCase().startsWith('carton')) return nombreCommande(pc, 'paires');
+  return nombreCommande(pc, 'pièces');
+}
 /** Ce qu'on commande pour cet article (au pluriel) et le petit rappel de ce que ça fait. */
 function uniteCommande(t, o) {
   const pc = num(o.par_carton);
   if (t === 'bobines') return { unite: 'bobines neuves', rappel: `Une bobine neuve : ${nombreJoli(longueurNeuve(o))} m` };
   if (t === 'descentes') return { unite: 'cartons', rappel: pc > 0 ? `1 carton = ${nombreCommande(pc, 'descentes')} = ${nombreJoli(pc * longueurTuyau())} m` : null };
+  // Compté en cartons fermés + l'ouvert (« mixte », les pattes Gutterkel : 700 par carton) : on commande des cartons
+  if ((o.mode || 'quantite') === 'mixte') return { unite: 'cartons', rappel: pc > 0 ? `1 carton = ${contenuCarton(o, pc)}` : null };
   const u = String(o.unite || '').trim().replace(/\(s\)$/, 's') || 'unités';
   const l = longueurUnite(o);
   if (enCartonsEtUnites(o)) return { unite: 'cartons', rappel: `1 carton = ${nombreCommande(pc, u)}` + (l ? ` = ${nombreJoli(pc * l)} m` : '') };
   if (l) return { unite: u, rappel: `${nombreCommande(1, u)} = ${nombreJoli(l)} m` };
   // Compté en cartons, avec ce qu'il y a dedans (Sanji, 22/12 : fonds, angles intérieurs et extérieurs, G300, G380, demi-ronde)
-  if (u.toLowerCase().startsWith('carton') && pc > 0) return { unite: 'cartons', rappel: `1 carton = ${nombreCommande(pc, 'pièces')}` };
+  if (u.toLowerCase().startsWith('carton') && pc > 0) return { unite: 'cartons', rappel: `1 carton = ${contenuCarton(o, pc)}` };
   return { unite: u, rappel: null };
 }
 
+/** « 2027-01-05 » → « 05/01 » (l'année seulement si ce n'est pas celle-ci). */
+function jourDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+  return m ? `${m[3]}/${m[2]}` + (m[1] !== String(new Date().getFullYear()) ? `/${m[1]}` : '') : String(s || '');
+}
+const aujourdhuiIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
 function blocsCommande(t, o, apres, rouvrir) {
   const enCours = commandesEnCours(t, o), uc = uniteCommande(t, o);
+  // Sanji, 22/12 : « possibilité de mettre une date si c'est quelque chose à commander pour plus tard » (facultatif)
+  const quand = el('input', { type: 'date', class: 'commande-date', min: aujourdhuiIso(), 'aria-label': 'Pour le (facultatif)' });
   // (« numeric » et pas « decimal » : le pavé du site s'ouvrirait en bas de l'écran, et le toucher fermerait le menu)
   const champ = el('input', { type: 'text', inputmode: 'numeric', class: 'commande-n', autocomplete: 'off', 'aria-label': `Combien de ${uc.unite} ?` });
   const msg = el('div', { class: 'commande-msg' });
@@ -646,18 +665,20 @@ function blocsCommande(t, o, apres, rouvrir) {
     try {
       await ecrire('commandes', `C-${Date.now().toString(36)}-${hex(2)}`, { article_table: t, article_id: o.id,
         article_nom: String(o.nom_court || o.nom || o.ref || '').slice(0, 200), quantite: n, unite: uc.unite,
-        demande_par: etat.identifiant, fait: false, supprime: false, cree_le: new Date().toISOString() });   // (cree_le : pour la copie locale ; le document met le sien)
-      rouvrir({ ajoute: nombreCommande(n, uc.unite) });
+        demande_par: etat.identifiant, fait: false, supprime: false, pour_le: quand.value || null,
+        cree_le: new Date().toISOString() });   // (cree_le : pour la copie locale ; le document met le sien)
+      rouvrir({ ajoute: nombreCommande(n, uc.unite) + (quand.value ? `, pour le ${jourDate(quand.value)}` : '') });
     } catch (e) { msg.textContent = e.message; bouton.disabled = false; }
   };
   bouton.addEventListener('click', ajouter);
   champ.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ajouter(); } });
+  quand.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ajouter(); } });
   champ.addEventListener('input', () => { msg.textContent = ''; });
   return [
     apres.ajoute ? el('div', { class: 'menu-ok' }, `✓ Ajouté à la liste de Yannick : ${apres.ajoute}`) : null,
     apres.annule ? el('div', { class: 'menu-ok annule' }, 'Commande annulée') : null,
     ...enCours.map(c => el('div', { class: 'menu-deja' },
-      el('span', {}, `📦 Déjà commandé : ${nombreCommande(num(c.quantite) ?? 0, c.unite || uc.unite)}`,
+      el('span', {}, `📦 Déjà commandé : ${nombreCommande(num(c.quantite) ?? 0, c.unite || uc.unite)}` + (c.pour_le ? `, pour le ${jourDate(c.pour_le)}` : ''),
         el('small', {}, [c.demande_par ? `par ${c.demande_par}` : null, c.cree_le ? `le ${jourHeure(c.cree_le)}` : null].filter(Boolean).join(', ') + ' (pas encore traité)')),
       el('button', { type: 'button', class: 'petit', onclick: async ev => {
         ev.target.disabled = true;
@@ -668,6 +689,7 @@ function blocsCommande(t, o, apres, rouvrir) {
       el('div', { class: 'titre' }, enCours.length ? '🛒 En commander encore' : '🛒 Passer commande'),
       el('div', { class: 'rangee-cmd' }, champ, el('span', { class: 'u' }, uc.unite), bouton),
       uc.rappel ? el('div', { class: 'rappel' }, uc.rappel) : null,
+      el('label', { class: 'commande-pour' }, '📅 Pour plus tard (facultatif) : ', quand),
       msg)];
 }
 
