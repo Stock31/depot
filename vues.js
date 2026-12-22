@@ -323,7 +323,7 @@ const TABLEAUX = {
   coudes: [{ colonnes: ['lisse', 'plissé'].flatMap(g => ['Ø80', 'Ø100'].map(d => ({ titre: `${majuscule(g)} ${d}`, test: o => commence('Coude ' + g)(o) && o.dimension === d }))) }],
   naissances: [{ colonnes: ['Ø80', 'Ø100'].map(d => ({ titre: d, sous: 'universelle', test: o => commence('Naissance universelle')(o) && o.dimension === d })) }],
   fonds: [{ titre: 'G300', colonnes: FONDS(o => o.dimension === 'G300') }, { titre: 'G380', colonnes: FONDS(o => o.dimension === 'G380') },
-    { titre: 'Demi-ronde', colonnes: FONDS(o => /demi-ronde/i.test(o.nom || '')) }],
+    { titre: '½Ronde', colonnes: FONDS(o => /demi-ronde/i.test(o.nom || '')) }],
   couleur: [{ colonnes: [{ titre: 'Vis autoforeuse', sous: 'sachets', test: o => o.famille === 'Visserie' }, { titre: 'Rivets', sous: 'cartons', test: o => o.famille === 'Rivets' },
     { titre: 'Silicone', sous: 'unités', test: o => o.famille === 'Silicone' }] }],
   'accessoires-zinc': [
@@ -523,7 +523,7 @@ function glisserUnRang(ev, source) {
  * tableau (ça se range dans son dossier). Au doigt : l'appui long › ↑ ↓, et ⚙︎ Affichage › « Modifier mon ordre ».
  */
 document.addEventListener('pointerdown', ev => {
-  if (ev.pointerType !== 'mouse' || ev.button !== 0 || etat.onglet !== 'stock' || etat.fenetre || etat.selection) return;
+  if (ev.pointerType !== 'mouse' || ev.button !== 0 || etat.onglet !== 'stock' || etat.fenetre || etat.selection || etat.modePM || etat.modeCommande) return;
   if (ev.target.closest('button, input, select, textarea, a, .detail')) return;
   const source = ev.target.closest('.partie [data-glisse-dossier], .partie [data-ligne], .partie [data-colonne], .partie [data-art]');
   const plan = source && planActuel();
@@ -594,10 +594,6 @@ function ouvrirMenuArticle(t, o, x, y, source, apres = {}) {
   const r = menuArticle.getBoundingClientRect();
   menuArticle.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
   menuArticle.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
-  // Sur ordinateur, la case de la commande attend le nombre : on tape au pavé numérique, puis Entrée (au doigt, rien
-  // ne s'ouvre tout seul : le clavier du téléphone cacherait le menu)
-  const champ = menuArticle.querySelector('input.commande-n');
-  if (champ && matchMedia('(pointer: fine)').matches) champ.focus({ preventScroll: true });
 }
 
 // ------------------------------------------------------------------ passer commande (dans le menu d'un article)
@@ -652,45 +648,20 @@ const aujourdhuiIso = () => new Date(Date.now() - new Date().getTimezoneOffset()
 
 function blocsCommande(t, o, apres, rouvrir) {
   const enCours = commandesEnCours(t, o), uc = uniteCommande(t, o);
-  // Sanji, 22/12 : « possibilité de mettre une date si c'est quelque chose à commander pour plus tard » (facultatif)
-  const quand = el('input', { type: 'date', class: 'commande-date', min: aujourdhuiIso(), 'aria-label': 'Pour le (facultatif)' });
-  // (« numeric » et pas « decimal » : le pavé du site s'ouvrirait en bas de l'écran, et le toucher fermerait le menu)
-  const champ = el('input', { type: 'text', inputmode: 'numeric', class: 'commande-n', autocomplete: 'off', 'aria-label': `Combien de ${uc.unite} ?` });
-  const msg = el('div', { class: 'commande-msg' });
-  const bouton = el('button', { type: 'button', class: 'principal' }, 'Ajouter');
-  const ajouter = async () => {
-    const n = num(String(champ.value).trim().replace(',', '.'));
-    if (n === null || n <= 0 || n >= 100000) { msg.textContent = 'Tape un nombre, puis Entrée.'; champ.focus(); return; }
-    bouton.disabled = true;
-    try {
-      await ecrire('commandes', `C-${Date.now().toString(36)}-${hex(2)}`, { article_table: t, article_id: o.id,
-        article_nom: String(o.nom_court || o.nom || o.ref || '').slice(0, 200), quantite: n, unite: uc.unite,
-        demande_par: etat.identifiant, fait: false, supprime: false, pour_le: quand.value || null,
-        cree_le: new Date().toISOString() });   // (cree_le : pour la copie locale ; le document met le sien)
-      rouvrir({ ajoute: nombreCommande(n, uc.unite) + (quand.value ? `, pour le ${jourDate(quand.value)}` : '') });
-    } catch (e) { msg.textContent = e.message; bouton.disabled = false; }
-  };
-  bouton.addEventListener('click', ajouter);
-  champ.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ajouter(); } });
-  quand.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ajouter(); } });
-  champ.addEventListener('input', () => { msg.textContent = ''; });
   return [
-    apres.ajoute ? el('div', { class: 'menu-ok' }, `✓ Ajouté à la liste de Yannick : ${apres.ajoute}`) : null,
     apres.annule ? el('div', { class: 'menu-ok annule' }, 'Commande annulée') : null,
     ...enCours.map(c => el('div', { class: 'menu-deja' },
-      el('span', {}, `📦 Déjà commandé : ${nombreCommande(num(c.quantite) ?? 0, c.unite || uc.unite)}` + (c.pour_le ? `, pour le ${jourDate(c.pour_le)}` : ''),
-        el('small', {}, [c.demande_par ? `par ${c.demande_par}` : null, c.cree_le ? `le ${jourHeure(c.cree_le)}` : null].filter(Boolean).join(', ') + ' (pas encore traité)')),
-      el('button', { type: 'button', class: 'petit', onclick: async ev => {
+      el('span', {}, `📦 Déjà commandé : ${nombreCommande(num(c.quantite) ?? 0, c.unite || uc.unite)}${ouEnEstCommande(c)}`,
+        el('small', {}, [c.demande_par ? `par ${c.demande_par}` : null, c.cree_le ? `le ${jourHeure(c.cree_le)}` : null].filter(Boolean).join(', '))),
+      // ③ (déjà commandé chez le fournisseur) : plus d'annulation ici
+      etatCommande(c) === 'en_attente' ? null : el('button', { type: 'button', class: 'petit', onclick: async ev => {
         ev.target.disabled = true;
-        try { await ecrire('commandes', c.id, { supprime: true }); rouvrir({ annule: true }); }
+        try { await ecrire('commandes', c.id, { supprime: true }); majTuileCommandes(); rouvrir({ annule: true }); }
         catch (e) { alert(e.message); ev.target.disabled = false; }
       } }, '✕ Annuler'))),
-    el('div', { class: 'menu-commande' },
-      el('div', { class: 'titre' }, enCours.length ? '🛒 En commander encore' : '🛒 Passer commande'),
-      el('div', { class: 'rangee-cmd' }, champ, el('span', { class: 'u' }, uc.unite), bouton),
-      uc.rappel ? el('div', { class: 'rappel' }, uc.rappel) : null,
-      el('label', { class: 'commande-pour' }, '📅 Pour plus tard (facultatif) : ', quand),
-      msg)];
+    // La même fenêtre que le mode 📝 Commande (Sanji, 22/12) : combien, cartons ou pièces, retrait ou livraison, une date
+    el('button', { type: 'button', role: 'menuitem', class: 'menu-commander', onclick: () => { fermerMenuArticle(); fenetreCommande(t, o); } },
+      enCours.length ? '🛒 En commander encore…' : '🛒 Passer commande…')];
 }
 
 document.addEventListener('contextmenu', ev => {

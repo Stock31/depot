@@ -27,7 +27,12 @@ const ARTICLES = ['accessoires', 'bobines', 'descentes'];
  * (« Luminoso 7035 » → 7035). Les noms du document ne changent pas, ni l'appli, ni ce qu'on tape dans les cases.
  */
 const COULEURS_EN_CHIFFRES = [[/\bluminoso(?:\s+7035)?\b/gi, '7035'], [/\bmicrocem(?:ento\b|\.)(?:\s+7036\b)?/gi, '7036']];
-function texteVu(s) { return /lumin|microc/i.test(s) ? COULEURS_EN_CHIFFRES.reduce((x, [re, v]) => x.replace(re, v), s) : s; }
+// Sanji, 22/12 : « pour demi-ronde, mets plutôt ½Ronde » (à l'écran aussi, comme les couleurs)
+const DEMI_RONDE = /\bdemi[- ]ronde\b/gi;
+function texteVu(s) {
+  if (/lumin|microc/i.test(s)) s = COULEURS_EN_CHIFFRES.reduce((x, [re, v]) => x.replace(re, v), s);
+  return /demi/i.test(s) ? s.replace(DEMI_RONDE, '½Ronde') : s;
+}
 
 /** Crée un élément ; les textes passent toujours par textContent (jamais de HTML venu du document). */
 function el(tag, props, ...enfants) {
@@ -158,14 +163,26 @@ function modeleAppareil() {
 }
 
 async function rpc(nom, corps) {
-  const r = await fetch(`${CONFIG.url}/rest/v1/rpc/${nom}`, {
-    method: 'POST',
-    headers: { apikey: CONFIG.cle, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(corps),
-  });
-  const t = await r.text();
-  if (!r.ok) throw new Error(`Le document répond ${r.status} : ${t.slice(0, 160)}`);
-  return t ? JSON.parse(t) : null;
+  // La pastille de synchro (commandes.js) : rouge si le document ne répond pas, orange pendant un envoi
+  const envoi = nom === 'appliquer_modifications';
+  if (envoi) { SYNCHRO.envois++; majPastilleSynchro(); }
+  try {
+    let r;
+    try {
+      r = await fetch(`${CONFIG.url}/rest/v1/rpc/${nom}`, {
+        method: 'POST',
+        headers: { apikey: CONFIG.cle, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(corps),
+      });
+    } catch (e) { SYNCHRO.erreur = 'pas de réseau'; throw e; }
+    const t = await r.text();
+    if (!r.ok) { SYNCHRO.erreur = `réponse ${r.status}`; throw new Error(`Le document répond ${r.status} : ${t.slice(0, 160)}`); }
+    SYNCHRO.erreur = null;
+    return t ? JSON.parse(t) : null;
+  } finally {
+    if (envoi) SYNCHRO.envois--;
+    majPastilleSynchro();
+  }
 }
 const moi = () => ({ p_appareil: APP.id, p_jeton: APP.jeton });
 
@@ -676,16 +693,19 @@ function principalDessiner() {
   vider(app).append(
     el('header', {},
       el('div', { class: 'ligne1' },
-        el('div', { class: 'titre' }, el('h1', {}, 'Stock Dépôt'), el('div', { class: 'qui' }, etat.identifiant || '?')),
+        el('div', { class: 'titre' }, el('div', { class: 'titre-ligne' }, el('h1', {}, 'Stock Dépôt'), pastilleSynchro()), el('div', { class: 'qui' }, etat.identifiant || '?')),
         el('button', { class: 'tuile', title: 'Scanner une étiquette', onclick: () => scanner(code => ouvrirArticleScanne(code)) },
           el('span', { class: 'icone' }, '▣'), el('span', {}, 'Scan')),
+        // Le bon de commande (Sanji, 22/12 : « visible à côté du scan », une pastille rouge / verte, plus de bandeau)
+        tuileCommandes(),
         el('button', { class: 'tuile', title: 'Relire le document', onclick: rafraichir },
-          el('span', { class: 'icone' }, '⟳'), el('span', {}, `synchro ${etat.charge ? fmtHeure.format(etat.charge) : '—'}`)),
+          el('span', { class: 'icone' }, '⟳'), el('span', {}, el('span', { class: 'mot' }, 'synchro '), etat.charge ? fmtHeure.format(etat.charge) : '—')),
         el('button', { class: 'reglages' + (etat.onglet === 'comptes' ? ' actif' : ''), title: 'Réglages', 'aria-label': 'Réglages',
           onclick: () => principal('comptes') }, '⚙︎')),
       nav),
     corps);
-  ({ stock: pageStock, signaler: pageSignaler, graphiques: pageGraphiques, kits: pageKits, carnet: pageCarnet, idees: pageIdees, comptes: pageComptes })[etat.onglet](corps);
+  ({ stock: pageStock, signaler: pageSignaler, graphiques: pageGraphiques, kits: pageKits, carnet: pageCarnet, idees: pageIdees, comptes: pageComptes, commandes: pageCommandes })[etat.onglet](corps);
+  majPastilleSynchro();
 }
 
 async function rafraichir() {
@@ -709,7 +729,7 @@ function ligneArticle(t, o, options) {
   // Dans le choix d'un article pour un kit, toucher la ligne l'ajoute ; ailleurs, elle déplie le détail
   const action = surAjout ? () => surAjout(t, o) : () => { detail.hidden = !detail.hidden; if (!detail.hidden) remplirDetail(detail, t, o); };
   const ligne = el('div', { class: 'article', ...(surAjout ? {} : marqueArticle(t, o)), onclick: action },
-    el('div', { class: 'etire' }, el('div', { class: 'nom' }, o.nom_court || o.nom || o.ref), el('div', { class: 'ref' }, o.ref || o.id)),
+    el('div', { class: 'etire' }, el('div', { class: 'nom' }, o.nom_court || o.nom || o.ref, surAjout ? null : badgeCommande(t, o)), el('div', { class: 'ref' }, o.ref || o.id)),
     el('div', { class: 'valeur' }, el('div', {}, t === 'bobines' ? celluleBobines(o) : (valeurCourte(t, o) || '—')), pastille(s)),
     surAjout ? null : boutonHorloge(t, o),
     surAjout ? null : boutonRoue(t, o));
@@ -1326,8 +1346,12 @@ function pageStock(corps) {
     // Sanji : « la possibilité de changer plusieurs cases d'une colonne en une fois »
     // Sanji, 13/11 : « Sélection multiple » et « Hors stock » : un liseré quand c'est éteint, rempli quand c'est actif
     // (comme la case Routine de l'appli) ; « Hors stock » montre les articles qu'on ne garde pas au dépôt ; une puce l'éteint
+    // Les modes (Sanji, 22/12) : ± (entrée / sortie directe) et 📝 Commande ; un seul mode à la fois (commandes.js)
+    ...boutonsModes(),
+    // Sanji, 22/12 : une case vide ☐ devant en temps normal, cochée ☑ quand le mode est actif
     affichageStock() === 'tableau' ? el('button', { class: 'second bascule' + (etat.selection ? ' actif' : ''), 'aria-pressed': etat.selection ? 'true' : 'false',
-      onclick: () => { etat.selection = etat.selection ? null : new Set(); principal('stock'); } }, 'Sélection multiple') : null,
+      onclick: () => { etat.selection = etat.selection ? null : new Set(); if (etat.selection) { etat.modePM = false; etat.modeCommande = false; } principal('stock'); } },
+      (etat.selection ? '☑ ' : '☐ ') + 'Sélection multiple') : null,
     el('button', { class: 'second bascule' + (etat.filtre === 'passtock' ? ' actif' : ''), 'aria-pressed': etat.filtre === 'passtock' ? 'true' : 'false',
       title: 'Les articles qu\'on ne garde pas au dépôt', onclick: () => { etat.filtre = etat.filtre === 'passtock' ? 'tous' : 'passtock'; principal('stock'); } },
       nPasStockes ? `Hors stock (${nPasStockes})` : 'Hors stock'),
@@ -1335,7 +1359,7 @@ function pageStock(corps) {
     // comme la pastille SCAN de l'appli (calculette.js)
     el('button', { class: 'second bascule' + (CALCULETTE.vue ? ' actif' : ''), 'data-calculette': '', 'aria-pressed': CALCULETTE.vue ? 'true' : 'false',
       title: 'Une petite calculette qui flotte sur la page', onclick: basculerCalculette }, 'Calculette'));
-  corps.append(outils, champ, puces, filtresZone, liste);
+  ajouterA(corps, outils, barreModes(), champ, puces, filtresZone, liste);
   if (etat.selection && affichageStock() === 'tableau') { corps.classList.add('avec-barre'); corps.append(barreLot()); }
   else etat.majBarreLot = null;
 }
@@ -1381,11 +1405,12 @@ function grilleArticles(t, liste, horsStock, rang) {
 function caseGrille(t, o) {
   if (!o) return el('td', { class: 'vide' });
   // Hors stock : en gris, ni alerte ni routine ; un clic propose de le remettre en stock, puis de le compter
-  if (o.suivi === false) return el('td', { ...marqueArticle(t, o), class: 'hors', title: o.nom || o.ref, onclick: async () => {
+  // (Sanji, 22/12 : « juste une case grise avec une ligne en travers » : pas de texte)
+  if (o.suivi === false) return el('td', { ...marqueArticle(t, o), class: 'hors', title: `${o.nom || o.ref} : hors stock`, 'aria-label': `${o.nom || o.ref} : hors stock`, onclick: async () => {
     if (!(await confirmer(`« ${o.nom_court || o.nom} » est hors stock. Le remettre en stock ? Il revient dans les alertes et les routines (à compter).`))) return;
     try { await ecrire(t, o.id, { suivi: true }); (etat.redessinerStock || (() => principal('stock')))(); fenetreCompter(t, trouver(t, o.id) || o, { outils: true }); }
     catch (e) { alert(e.message); }
-  } }, el('div', { class: 'petit' }, 'hors stock'));
+  } }, badgeCommande(t, o));
   const s = statut(t, o);
   let contenu;
   if (t === 'bobines') {
@@ -1403,7 +1428,7 @@ function caseGrille(t, o) {
     contenu = c === null && u === null ? [el('b', {}, '?')] : total <= 0 ? [el('b', {}, '—')]
       : [el('b', {}, [c > 0 ? `${nombreJoli(c)} c` : null, u > 0 ? `${nombreJoli(u)} u` : null].filter(Boolean).join(' + ')), el('div', { class: 'petit' }, `${nombreJoli(total)} desc.`)];
   }
-  return el('td', { ...marqueArticle(t, o), class: 'case' + (enAlerte(s) ? ` p-${s}` : ''), title: o.nom || o.ref, onclick: () => fenetreCompter(t, o, { outils: true }) }, contenu);
+  return el('td', { ...marqueArticle(t, o), class: 'case' + (enAlerte(s) ? ` p-${s}` : ''), title: o.nom || o.ref, onclick: () => fenetreCompter(t, o, { outils: true }) }, contenu, badgeCommande(t, o));
 }
 
 // ------------------------------------------------------------------ Stock en tableau (façon Excel)
@@ -1725,7 +1750,7 @@ function ligneTableau(t, o, cols) {
   const ligne = el('tr', { ...marqueArticle(t, o), class: 'ligne-article' + (s === 'MANQUE' ? ' manque-ligne' : '') + (choisie ? ' choisie' : ''),
       onclick: () => { if (coche) coche.click(); else basculer(); } },
     // 🕐 au bout du nom (Sanji : « une 🕐 sur chaque item ») ; pas pendant « ☑ Plusieurs » (le nom coche la ligne)
-    el('td', { class: 'col1', title: o.nom || o.ref }, el('div', { class: 'nom-case' }, coche, el('span', {}, o.nom_court || o.nom || o.ref),
+    el('td', { class: 'col1', title: o.nom || o.ref }, el('div', { class: 'nom-case' }, coche, el('span', {}, o.nom_court || o.nom || o.ref), badgeCommande(t, o),
       enSelection ? null : boutonHorloge(t, o))),
     // Sanji : « il faut pouvoir modifier les colonnes à la case » : même en « ☑ Plusieurs », toucher une case la modifie ;
     // c'est le nom (ou la coche) qui coche la ligne

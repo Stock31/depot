@@ -376,8 +376,8 @@ button.graph-ligne-article:hover strong { color: var(--accent); text-decoration:
 .grille-stock td .petit { font-size: 11px; color: var(--gris); }
 .grille-stock td.p-SIGNALER .petit, .grille-stock td.p-VUE .petit { color: inherit; }
 .grille-stock td.p-MANQUE .petit { color: #FFFFFF; }
-.grille-stock td.hors { background: var(--fond); border: 1px dashed var(--ligne); cursor: pointer; }
-.grille-stock td.hors .petit { font-size: 10px; color: var(--gris); }
+/* Hors stock : une case grise barrée d'un trait (Sanji, 22/12) */
+.grille-stock td.hors { background: linear-gradient(to top right, transparent calc(50% - 1px), var(--gris) 50%, transparent calc(50% + 1px)), var(--ligne); cursor: pointer; }
 /* La ligne des dimensions reste en haut quand on descend dans la grille (Sanji, 10/12) : pas de défilement dans le
    cadre ni dans le dossier (sinon « sticky » colle au cadre et pas à l'écran), et sous la barre du haut (--haut-entete) */
 .grille-cadre { overflow: visible; }
@@ -394,7 +394,6 @@ details.dossier { overflow: clip; }
   .grille-stock td { padding: 8px 4px; }
   .grille-stock td b { font-size: 16px; }
   .grille-stock td .petit { font-size: 13px; }
-  .grille-stock td.hors .petit { font-size: 12px; }
 }
 /* Compter une bobine : sa barre de couleur sous la case, comme dans le détail de la liste (Sanji, 18/12) */
 .saisie-bobine { flex: 1; min-width: 0; }
@@ -467,3 +466,88 @@ body.en-glisse, body.en-glisse * { cursor: grabbing !important; user-select: non
 /* Ouvrir un dossier referme les autres : c'est vues.js qui garde la place à l'écran, pas le navigateur */
 .liste-stock { overflow-anchor: none; }
 .partie summary.pose-avant { box-shadow: inset 0 4px 0 var(--accent); }
+
+/* ------------------------------------------------------------------ le bon de commande (22/12, commandes.js) */
+/* La pastille de synchro, à côté du titre : verte, orange (envoi, pas relu depuis un moment), rouge (hors ligne, erreur) */
+.pastille-synchro { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-left: 8px; vertical-align: middle;
+  border: 2px solid var(--sur-entete); background: var(--gris); }
+.pastille-synchro.vert { background: #3CC47C; }
+.pastille-synchro.orange { background: #F2A93B; }
+.pastille-synchro.rouge { background: #E5484D; }
+/* Le bouton 📝 de l'en-tête et ses points (rouge : à commander ; vert : retrait ou livraison du jour) */
+header button.tuile.actif { background: rgba(255,255,255,.18); }
+header .tuile .icone { position: relative; }
+.points { position: absolute; top: -2px; right: -12px; display: flex; gap: 2px; }
+.point { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--sur-entete); }
+.point.rouge { background: #E5484D; }
+.point.vert { background: #3CC47C; }
+header .titre-ligne { display: flex; align-items: center; min-width: 0; }
+header .titre-ligne .pastille-synchro { flex: none; }
+/* Sur téléphone, trois tuiles (Scan, Commandes, synchro) : plus étroites, le mot « synchro » s'efface (l'heure reste) */
+@media (max-width: 420px) {
+  header .ligne1 { gap: 4px; }
+  header h1 { font-size: 17px; }
+  header button.tuile { width: 56px; height: 50px; }
+  header button.tuile > span:last-child { font-size: 10px; white-space: nowrap; }
+  header button.tuile .mot { display: none; }
+  .pastille-synchro { margin-left: 5px; }
+}
+/* Les trois colonnes (ordinateur) ou trois onglets (téléphone) */
+.bon-colonnes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.bon-colonne { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px 12px; min-width: 0; }
+.bon-colonne h3 { margin: 0 0 6px; font-size: 16px; color: var(--accent); display: flex; align-items: center; gap: 8px; }
+.bon-colonne h3 .compte { margin-left: auto; font-size: 13px; color: var(--gris); font-weight: 600; }
+.bon-onglets { display: none; }
+@media (max-width: 899px) {
+  .bon-colonnes { display: block; }
+  .bon-colonne { display: none; }
+  .bon-colonne.visible { display: block; }
+  .bon-colonne h3 { display: none; }
+  .bon-onglets { display: flex; gap: 4px; margin: 8px 0; }
+  .bon-onglets button { flex: 1; padding: 9px 4px; font-size: 14px; font-weight: 600; background: var(--carte); color: var(--accent);
+    border: 1px solid var(--ligne); border-radius: 10px; white-space: nowrap; }
+  .bon-onglets button.actif { background: var(--accent); color: var(--sur-accent); border-color: var(--accent); }
+  .bon-onglets .point { margin-left: 4px; vertical-align: middle; border-color: var(--carte); }
+}
+.bon-vide { margin: 8px 2px; }
+.bon-bloc { margin: 4px 0 12px; }
+.bon-fournisseur { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin: 10px 0 2px; }
+.bon-mode { font-size: 13px; font-weight: 600; color: var(--gris); margin: 6px 0 2px; }
+.bon-date { font-size: 14px; font-weight: 700; color: var(--encre); margin: 8px 0 2px; }
+.bon-date.rouge { color: var(--rouge); }
+.bon-date.vert { color: var(--vert); }
+.bon-date span { font-weight: 600; font-size: 13px; }
+.bon-ligne { padding: 7px 4px; border-top: 1px solid var(--ligne); }
+.bon-ligne.modifiable { cursor: pointer; }
+.bon-ligne.modifiable:hover { background: var(--fond); }
+.bon-nom { font-size: 15px; }
+.bon-nom b { color: var(--accent); white-space: nowrap; }
+.bon-sous { font-size: 12px; color: var(--gris); margin-top: 1px; }
+.bon-rappel { font-size: 12px; color: var(--orange); background: var(--orange-fond); border-radius: 8px; padding: 5px 8px; margin-top: 6px; }
+/* La fenêtre de commande et les boutons côte à côte */
+.segments { display: flex; gap: 0; border: 1px solid var(--accent); border-radius: 10px; overflow: hidden; flex-wrap: nowrap; }
+.segments button { flex: 1 1 auto; border: 0; border-radius: 0; background: var(--carte); color: var(--accent); padding: 9px 10px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.segments button + button { border-left: 1px solid var(--accent); }
+.segments button.actif { background: var(--accent); color: var(--sur-accent); }
+.commande-ligne { flex-wrap: nowrap; }
+.commande-ligne input.commande-combien { width: 96px; flex: none; text-align: right; font-size: 22px; font-weight: 700; padding: 8px 10px; margin: 0; }
+.commande-ligne .segments { flex: 1; min-width: 0; }
+.commande-ligne .u { flex: 1; color: var(--gris); font-size: 15px; }
+.fenetre-commande .menu-deja { margin: 6px 0; }
+.menu-article button.menu-commander { font-weight: 700; color: var(--accent); }
+/* Le « 📝5 » d'une case déjà commandée */
+.grille-stock td { position: relative; }
+.badge-cmd { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1.3; color: var(--orange); background: var(--orange-fond);
+  border-radius: 6px; padding: 0 4px; margin-left: 6px; white-space: nowrap; vertical-align: middle; }
+.grille-stock td .badge-cmd { position: absolute; top: 2px; right: 2px; margin: 0; font-size: 10px; }
+/* Les modes ± et 📝 Commande : la barre sous les boutons */
+.barre-mode { background: var(--entete); color: var(--sur-entete); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 14px; }
+.barre-mode .segments { border-color: var(--sur-entete); max-width: 360px; }
+.barre-mode .segments button { background: var(--entete); color: var(--sur-entete); }
+.barre-mode .segments button + button { border-left-color: var(--sur-entete); }
+.barre-mode .segments button.actif { background: var(--sur-entete); color: var(--entete); }
+.puces-qui { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 2px; }
+.puces-qui button { flex: none; background: var(--entete); color: var(--sur-entete); border: 1px solid var(--sur-entete); border-radius: 14px; padding: 6px 12px; font-size: 14px; font-weight: 600; }
+.puces-qui button.actif { background: var(--sur-entete); color: var(--entete); }
+.aide-mode { font-size: 12px; opacity: .9; margin-top: 4px; }
+.outils-stock > button { white-space: nowrap; }
