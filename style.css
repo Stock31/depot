@@ -444,6 +444,22 @@ body.en-glisse, body.en-glisse * { cursor: grabbing !important; user-select: non
 .menu-article > button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 11px 10px; font-size: 15px; cursor: pointer; }
 .menu-article > button:hover, .menu-article > button:focus-visible { background: var(--fond); }
 .menu-deplacer { border-top: 1px solid var(--ligne); margin-top: 4px; padding: 8px 10px; font-size: 13px; color: var(--gris); }
+/* Passer commande, dans le menu (Sanji, 22/12) : la case à taper, « Déjà commandé », « Ajouté » */
+.menu-commande { background: var(--fond); border-radius: 8px; padding: 10px; margin: 2px 0 4px; }
+.menu-commande .titre { font-weight: 700; color: var(--accent); margin-bottom: 8px; }
+.menu-commande .rangee-cmd { display: flex; align-items: center; gap: 8px; }
+.menu-commande input.commande-n { width: 84px; flex: none; text-align: right; font-size: 20px; font-weight: 700; padding: 7px 10px; margin: 0;
+  border: 2px solid var(--accent); border-radius: 10px; background: var(--carte); color: var(--encre); }
+.menu-commande .u { flex: 1; min-width: 0; color: var(--gris); font-size: 14px; }
+.menu-commande button.principal { width: auto; flex: none; margin: 0; padding: 10px 14px; }
+.menu-commande .rappel { font-size: 12px; color: var(--gris); margin-top: 8px; }
+.menu-commande .commande-msg:not(:empty) { font-size: 13px; color: var(--rouge); margin-top: 6px; }
+.menu-deja { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--orange-fond); color: var(--orange);
+  border-radius: 8px; padding: 8px 10px; margin: 2px 0 4px; font-size: 14px; }
+.menu-deja small { display: block; font-size: 12px; }
+.menu-deja button.petit { flex: none; background: transparent; color: var(--orange); border-color: currentColor; padding: 4px 8px; font-size: 13px; }
+.menu-ok { background: var(--vert-fond); color: var(--vert); border-radius: 8px; padding: 8px 10px; margin: 2px 0 4px; font-weight: 600; font-size: 14px; }
+.menu-ok.annule { background: var(--fond); color: var(--gris); }
 .menu-deplacer .rangee { margin-top: 6px; }
 @media (pointer: coarse) { [data-art] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } }
 /* Ouvrir un dossier referme les autres : c'est vues.js qui garde la place à l'écran, pas le navigateur */

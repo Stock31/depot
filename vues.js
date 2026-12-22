@@ -547,7 +547,7 @@ const marqueArticle = (t, o) => ({ 'data-art': cleArticle(t, o) });
 let menuArticle = null, menuOuvertLe = 0, menuDefile = 0;
 function fermerMenuArticle() { if (menuArticle) { menuArticle.remove(); menuArticle = null; } }
 
-function ouvrirMenuArticle(t, o, x, y, source) {
+function ouvrirMenuArticle(t, o, x, y, source, apres = {}) {
   fermerMenuArticle();
   const s = statut(t, o), vu = !!o.alerte_vue, hors = o.suivi === false;
   const redessiner = () => etat.onglet === 'stock' && etat.redessinerStock ? etat.redessinerStock() : principal(etat.onglet);
@@ -571,8 +571,10 @@ function ouvrirMenuArticle(t, o, x, y, source) {
     await enregistrerRang(info, l);
     menuDefile = window.scrollY;                 // (la page redessinée a pu bouger un peu : le menu reste)
   };
+  const rouvrir = suite => ouvrirMenuArticle(t, trouver(t, o.id) || o, x, y, source, suite);
   menuArticle = ajouterA(el('div', { class: 'menu-article', role: 'menu' }),
     el('div', { class: 'menu-titre' }, o.nom_court || o.nom || o.ref, el('span', {}, `${o.ref || ''} · ${valeurCourte(t, o) || LIBELLES[s]}`)),
+    ...blocsCommande(t, o, apres, rouvrir),
     hors ? null : ligne('🔢 Compter', faire(() => fenetreCompter(t, o, { outils: true }))),
     ligne('🕐 Voir l\'historique', faire(() => fenetreHistorique(t, o))),
     ligne('⚙︎ Modifier l\'article', faire(() => editeurArticle(t, o))),
@@ -592,6 +594,80 @@ function ouvrirMenuArticle(t, o, x, y, source) {
   const r = menuArticle.getBoundingClientRect();
   menuArticle.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
   menuArticle.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+  // Sur ordinateur, la case de la commande attend le nombre : on tape au pavé numérique, puis Entrée (au doigt, rien
+  // ne s'ouvre tout seul : le clavier du téléphone cacherait le menu)
+  const champ = menuArticle.querySelector('input.commande-n');
+  if (champ && matchMedia('(pointer: fine)').matches) champ.focus({ preventScroll: true });
+}
+
+// ------------------------------------------------------------------ passer commande (dans le menu d'un article)
+
+/**
+ * Sanji, 22/12 : « dans le menu déroulant il y ait une case passer commande qui peut remplir directement en notant le
+ * nombre de bobines neuves qu'il veut, et juste ça me fait une liste à moi en mode bloc-notes » ; « qu'il le note avec
+ * son pavé numérique » ; « avec un petit rappel de la quantité de mètres par bobine quand elles sont neuves, pareil pour
+ * les descentes la quantité par carton en mètres et en descentes ». Une ligne de la table `commandes` par commande ;
+ * Yannick les coche dans l'appli (« Commandes du patron »). Tant qu'une commande n'est ni cochée ni annulée, le menu de
+ * l'article la rappelle : « Déjà commandé ».
+ */
+function commandesEnCours(t, o) {
+  return tous('commandes').filter(c => c.article_table === t && c.article_id === o.id && !c.fait)
+    .sort((a, b) => String(a.cree_le || '').localeCompare(String(b.cree_le || '')));
+}
+/** « 1 bobine neuve », « 2 bobines neuves » : l'unité est rangée au pluriel, le singulier perd les « s » (comme l'appli). */
+function nombreCommande(n, plusieurs) {
+  const u = n >= 2 ? plusieurs : String(plusieurs).split(' ').map(m => m.replace(/s$/, '')).join(' ');
+  return `${nombreJoli(n)} ${u}`;
+}
+/** Ce qu'on commande pour cet article (au pluriel) et le petit rappel de ce que ça fait. */
+function uniteCommande(t, o) {
+  const pc = num(o.par_carton);
+  if (t === 'bobines') return { unite: 'bobines neuves', rappel: `Une bobine neuve : ${nombreJoli(longueurNeuve(o))} m` };
+  if (t === 'descentes') return { unite: 'cartons', rappel: pc > 0 ? `1 carton = ${nombreCommande(pc, 'descentes')} = ${nombreJoli(pc * longueurTuyau())} m` : null };
+  const u = String(o.unite || '').trim().replace(/\(s\)$/, 's') || 'unités';
+  const l = longueurUnite(o);
+  if (enCartonsEtUnites(o)) return { unite: 'cartons', rappel: `1 carton = ${nombreCommande(pc, u)}` + (l ? ` = ${nombreJoli(pc * l)} m` : '') };
+  if (l) return { unite: u, rappel: `${nombreCommande(1, u)} = ${nombreJoli(l)} m` };
+  if (u.toLowerCase().startsWith('carton') && pc > 0) return { unite: 'cartons', rappel: `1 carton = ${nombreJoli(pc)}` };
+  return { unite: u, rappel: null };
+}
+
+function blocsCommande(t, o, apres, rouvrir) {
+  const enCours = commandesEnCours(t, o), uc = uniteCommande(t, o);
+  // (« numeric » et pas « decimal » : le pavé du site s'ouvrirait en bas de l'écran, et le toucher fermerait le menu)
+  const champ = el('input', { type: 'text', inputmode: 'numeric', class: 'commande-n', autocomplete: 'off', 'aria-label': `Combien de ${uc.unite} ?` });
+  const msg = el('div', { class: 'commande-msg' });
+  const bouton = el('button', { type: 'button', class: 'principal' }, 'Ajouter');
+  const ajouter = async () => {
+    const n = num(String(champ.value).trim().replace(',', '.'));
+    if (n === null || n <= 0 || n >= 100000) { msg.textContent = 'Tape un nombre, puis Entrée.'; champ.focus(); return; }
+    bouton.disabled = true;
+    try {
+      await ecrire('commandes', `C-${Date.now().toString(36)}-${hex(2)}`, { article_table: t, article_id: o.id,
+        article_nom: String(o.nom_court || o.nom || o.ref || '').slice(0, 200), quantite: n, unite: uc.unite,
+        demande_par: etat.identifiant, fait: false, supprime: false, cree_le: new Date().toISOString() });   // (cree_le : pour la copie locale ; le document met le sien)
+      rouvrir({ ajoute: nombreCommande(n, uc.unite) });
+    } catch (e) { msg.textContent = e.message; bouton.disabled = false; }
+  };
+  bouton.addEventListener('click', ajouter);
+  champ.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ajouter(); } });
+  champ.addEventListener('input', () => { msg.textContent = ''; });
+  return [
+    apres.ajoute ? el('div', { class: 'menu-ok' }, `✓ Ajouté à la liste de Yannick : ${apres.ajoute}`) : null,
+    apres.annule ? el('div', { class: 'menu-ok annule' }, 'Commande annulée') : null,
+    ...enCours.map(c => el('div', { class: 'menu-deja' },
+      el('span', {}, `📦 Déjà commandé : ${nombreCommande(num(c.quantite) ?? 0, c.unite || uc.unite)}`,
+        el('small', {}, [c.demande_par ? `par ${c.demande_par}` : null, c.cree_le ? `le ${jourHeure(c.cree_le)}` : null].filter(Boolean).join(', ') + ' (pas encore traité)')),
+      el('button', { type: 'button', class: 'petit', onclick: async ev => {
+        ev.target.disabled = true;
+        try { await ecrire('commandes', c.id, { supprime: true }); rouvrir({ annule: true }); }
+        catch (e) { alert(e.message); ev.target.disabled = false; }
+      } }, '✕ Annuler'))),
+    el('div', { class: 'menu-commande' },
+      el('div', { class: 'titre' }, enCours.length ? '🛒 En commander encore' : '🛒 Passer commande'),
+      el('div', { class: 'rangee-cmd' }, champ, el('span', { class: 'u' }, uc.unite), bouton),
+      uc.rappel ? el('div', { class: 'rappel' }, uc.rappel) : null,
+      msg)];
 }
 
 document.addEventListener('contextmenu', ev => {
@@ -631,4 +707,8 @@ document.addEventListener('touchend', ev => {
 document.addEventListener('touchcancel', () => { if (appui) { clearTimeout(appui.minuteur); appui = null; } });
 document.addEventListener('pointerdown', ev => { if (menuArticle && !menuArticle.contains(ev.target)) fermerMenuArticle(); }, true);
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') fermerMenuArticle(); });
-window.addEventListener('scroll', () => { if (Math.abs(window.scrollY - menuDefile) > 60) fermerMenuArticle(); }, { passive: true });
+// (pendant qu'on tape une commande, le clavier du téléphone peut faire défiler la page : le menu reste)
+window.addEventListener('scroll', () => {
+  if (menuArticle && menuArticle.contains(document.activeElement)) return;
+  if (Math.abs(window.scrollY - menuDefile) > 60) fermerMenuArticle();
+}, { passive: true });

@@ -163,11 +163,17 @@ const moi = () => ({ p_appareil: APP.id, p_jeton: APP.jeton });
 
 const etat = { identifiant: null, onglet: 'stock', donnees: {}, filtre: 'tous', recherche: '', ouverts: new Set(), coches: new Map(), fenetre: null };
 
+// Les commandes du patron (22/12, vues.js) : si le document ne les connaît pas, le site marche quand même, sans elles
+const TABLES_FACULTATIVES = ['commandes'];
+
 async function chargerTout() {
-  const res = await Promise.all(TABLES.map(t => rpc('lire_prive', { ...moi(), p_table: t, p_depuis: null })));
+  const toutes = [...TABLES, ...TABLES_FACULTATIVES];
+  const res = await Promise.all(toutes.map(t => rpc('lire_prive', { ...moi(), p_table: t, p_depuis: null })
+    .catch(e => { if (TABLES_FACULTATIVES.includes(t)) return null; throw e; })));
   res.forEach((r, i) => {
+    if ((!r || !r.ok) && TABLES_FACULTATIVES.includes(toutes[i])) { etat.donnees[toutes[i]] = []; return; }
     if (!r || !r.ok) throw new Error(r && r.message || 'Lecture impossible');
-    etat.donnees[TABLES[i]] = r.lignes || [];
+    etat.donnees[toutes[i]] = r.lignes || [];
   });
   etat.charge = new Date();
 }
@@ -959,11 +965,15 @@ function remplirDetail(d, t, o) {
     enAlerte(s) ? el('div', { class: 'rangee', style: 'margin-top:8px' }, boutonVu(t, o), o.manque ? boutonManqueRegle(t, o) : null) : null);
 }
 
-/** La longueur d'une bobine neuve de cette largeur (réglage « longueur_bobine_neuve_m » : un nombre, ou par largeur). */
+/**
+ * La longueur d'une bobine neuve (réglage « longueur_bobine_neuve_m » : un nombre, ou par largeur { "360": 65 }, et par
+ * référence pour celles qui font autrement { "BOB-360-TOR": 50 } : Sanji, 22/12, « toutes les bobines ne font pas la
+ * même taille en neuf »). La référence passe avant la largeur.
+ */
 function longueurNeuve(o) {
   const r = reglage('longueur_bobine_neuve_m');
   if (typeof r === 'number') return r;
-  if (r && typeof r === 'object') { const v = num(r[String(parseInt(o.groupe, 10))]); if (v) return v; }
+  if (r && typeof r === 'object') { const v = num(r[o.ref]) ?? num(r[o.id]) ?? num(r[String(parseInt(o.groupe, 10))]); if (v) return v; }
   return Math.max(60, ...metres(o));
 }
 
