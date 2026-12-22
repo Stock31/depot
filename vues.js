@@ -2,7 +2,7 @@
  * Les vues du Stock et le menu d'un article (18/12, demandes du patron transmises par Sanji).
  *
  *  - Chacun choisit comment il lit le même dépôt (⚙︎ Affichage) : la forme (« Tableaux » ou « Liste » ; Sanji : « la nomination Excel et dossier marche plus vraiment ») et
- *    l'ordre (par étagère, par matière : Alu · Zinc · Le reste, ou « Le mien », qu'on fabrique). Sanji : « la forme et
+ *    l'ordre (par étagère, par matière : Alu · Zinc · Quincaillerie, ou « Le mien », qu'on fabrique). Sanji : « la forme et
  *    l'ordre […] et la possibilité de nous les fabriquer nous-même, l'ordre dans lequel on veut ».
  *  - Rien ne change dans le dépôt, l'appli ni les routines : c'est retenu sur le compte (réglage « site_vue_<compte> »).
  *  - On glisse à deux niveaux (Sanji, 18/12 : « un drag and drop, mais uniquement par catégorie : les descentes restent entre
@@ -23,7 +23,7 @@ const FORMES = [
 ];
 const ORDRES = [
   ['etagere', 'Par étagère', 'Les zones du dépôt (A, B, C…), dans l\'ordre où elles sont rangées.'],
-  ['matiere', 'Par matière', 'L\'alu, puis le zinc, puis le reste.'],
+  ['matiere', 'Par matière', 'L\'alu, puis le zinc, puis la quincaillerie.'],
   ['perso', 'Le mien', 'L\'ordre que tu as fabriqué.'],
 ];
 const choixConnu = (liste, v) => liste.some(x => x[0] === v);
@@ -97,7 +97,7 @@ const TITRES_DOSSIERS = {
 const PARTIES_ORIGINE = [
   { id: 'alu', titre: 'Alu', dossiers: ['bobines', 'descentes', 'pattes', 'coudes', 'naissances', 'fonds', 'couleur', 'crochets'] },
   { id: 'zinc', titre: 'Zinc', dossiers: ['feuilles-zinc', 'gouttieres-zinc', 'descentes-zinc', 'accessoires-zinc'] },
-  { id: 'reste', titre: 'Le reste', dossiers: ['visserie', 'colles', 'consommables', 'autres'] },
+  { id: 'reste', titre: 'Quincaillerie', dossiers: ['visserie', 'colles', 'consommables', 'autres'] },
 ];
 const FAMILLES_DOSSIERS = { 'Pattes': 'pattes', 'Ronds-carrés': 'pattes', 'Coudes': 'coudes', 'Naissances': 'naissances', 'Accessoires gouttière': 'fonds',
   'Rivets': 'couleur', 'Crochets': 'crochets', 'Accessoires zinc': 'accessoires-zinc', 'Consommables': 'consommables' };
@@ -274,7 +274,7 @@ function fenetreMonOrdre(apres) {
       try { await enregistrerMaVue({ ordre: 'perso', perso: { parties, rangs } }); ecrireStockage('sd_ordre', 'perso'); fermerFenetre(); apres(); }
       catch (e) { msg.textContent = e.message; b.disabled = false; }
     } }, 'Enregistrer mon ordre'),
-    el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: () => { ({ parties } = ordreOrigine()); dessiner(); } }, 'Repartir de : Alu, Zinc, Le reste'),
+    el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: () => { ({ parties } = ordreOrigine()); dessiner(); } }, 'Repartir de : Alu, Zinc, Quincaillerie'),
     el('button', { class: 'second', style: 'width:100%;margin-top:8px', onclick: fermerFenetre }, 'Annuler')),
     { fixe: true });
 }

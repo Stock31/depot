@@ -402,7 +402,7 @@ details.dossier { overflow: clip; }
 .saisie-bobine .jauge .barre { max-width: none; height: 8px; }
 .saisie-bobine .jauge .barre i { transition: width .15s; }
 
-/* Les vues du Stock par parties (vues.js, 18/12) : Alu, Zinc, Le reste, ou celles qu'on fabrique */
+/* Les vues du Stock par parties (vues.js, 18/12) : Alu, Zinc, Quincaillerie, ou celles qu'on fabrique */
 .partie { margin: 0 0 18px; border-radius: 14px; }
 .partie > h2 { display: flex; align-items: baseline; gap: 10px; font-size: 20px; margin: 18px 4px 8px; color: var(--accent); }
 .partie > h2 .compte { font-size: 13px; font-weight: 600; color: var(--gris); }
